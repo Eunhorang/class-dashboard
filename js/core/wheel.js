@@ -12,7 +12,8 @@
   const FILL_A = '#FFFFFF';
   const FILL_B = '#F0F2F4';
   const FILL_C = '#F7F8F9';
-  const DIM_TEXT = '#687079'; // CSS의 --dim과 같은 색
+  const DIM_TEXT = '#7c848d'; // CSS의 --dim과 같은 색
+  const DIM_TEXT_SMALL = '#687079'; // 작은 글자는 흐림 바탕과 4.5:1 이상으로 맞춘다.
   const STAMP = '#D2392C';
   const FONT = '"Pretendard Variable", Pretendard, -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", system-ui, sans-serif';
 
@@ -158,7 +159,8 @@
         ctx.save();
         ctx.translate(c, c);
         ctx.rotate(i * step + step / 2);
-        ctx.fillStyle = highlight >= 0 && !isHi ? DIM_TEXT : INK;
+        const dimText = fs < 24 ? DIM_TEXT_SMALL : DIM_TEXT;
+        ctx.fillStyle = highlight >= 0 && !isHi ? dimText : INK;
         ctx.fillText(text, outer, fs * 0.04);
         ctx.restore();
       }

@@ -7,7 +7,7 @@
   --ink: #1e2228;
   --ink-2: #474f58;
   --ink-3: #5e666f;
-  --dim: #687079;
+  --dim: #7c848d;
   --rule: #dadde2;
   --field-line: #868e97;
   --stamp: #d2392c;
@@ -411,7 +411,7 @@ button.desk:hover { background: var(--paper-2); }
 .desk .no { font-size: 0.8rem; font-weight: 700; color: var(--ink-3); }
 .desk .nm { font-size: 1.25rem; font-weight: 800; letter-spacing: -0.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
 .desk.is-empty { border-style: dashed; border-color: var(--quiet-line, #b9bfc7); }
-.desk.is-empty .nm { font-size: 0.95rem; font-weight: 600; color: var(--dim); }
+.desk.is-empty .nm { font-size: 0.95rem; font-weight: 600; color: var(--ink-3); }
 .desk.is-picked { outline: 3px solid var(--blue); outline-offset: 2px; }
 .seat-wait { margin-top: 1.1rem; display: grid; gap: 0.6rem; }
 body.big .desk { min-height: 6rem; }
@@ -514,7 +514,11 @@ body.big .praise-home .k, body.big .praise-home b { font-size: 1.4rem; }
 .sens small { color: var(--ink-3); font-weight: 600; }
 body.big .signal .lamp { width: clamp(7rem, 22vh, 13rem); }
 body.big .signal-word { font-size: clamp(3rem, 8vw, 6.5rem); }
-@media (max-width: 640px) { .quiet-stage { grid-template-columns: minmax(0, 1fr); justify-items: center; text-align: center; } .signal { grid-auto-flow: column; } .signal .lamp { width: 5rem; } }
+@media (max-width: 640px) {
+  .quiet-stage { grid-template-columns: minmax(0, 1fr); justify-items: center; text-align: center; }
+  .signal { width: min(100%, 19.2rem); grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .signal .lamp, body.big .signal .lamp { width: 100%; }
+}
 
 /* ---------- 표 ---------- */
 .table-scroll { overflow-x: auto; }
