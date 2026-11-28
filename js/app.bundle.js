@@ -367,6 +367,8 @@ try {
     { label: '6교시', start: '13:50', end: '14:30' },
   ];
   const DAYS = ['월', '화', '수', '목', '금'];
+  const TASK_CATEGORIES = ['공문', '나이스', '학부모', '기타'];
+  const TASK_WEEKDAYS = D.WEEK.slice(1).concat(D.WEEK[0]);
 
   /* ---------- 빈 자료 ---------- */
   function blank() {
@@ -389,6 +391,8 @@ try {
       roles: { list: [], log: {} },
       budget: { base: 0, entries: [] },
       events: [],
+      // 업무 할 일: 같은 배열에 할 일과 끝낸 회차를 담는다. doneAt이 0이면 할 일
+      tasks: [],
       links: [],
       games: { chosung: [], ox: [], updown: { min: 1, max: 100 }, ten: { target: 10 }, speed: { sec: 90, set: '' }, bingo: { max: 50 }, memory: { n: 9, sec: 10, mix: false }, tap: { n: 25 } },
       pick: { picks: [] },
@@ -482,6 +486,13 @@ try {
       { id: CD.uid(), date: wd(10), title: '독서 골든벨', scope: 'class', memo: '' },
       { id: CD.uid(), date: wd(26), title: '학예회', scope: 'school', memo: '' },
     ];
+    const friday = D.addDays(today, (5 - D.WEEK.indexOf(D.weekday(today)) + 7) % 7);
+    s.tasks = [
+      { title: '현장체험학습 공문 제출하기', due: pd(1), category: '공문', memo: '결재를 확인하고 제출해요.' },
+      { title: '학부모 상담 시간 안내하기', due: today, category: '학부모' },
+      { title: '주간 학습 안내 올리기', due: friday, repeat: { kind: 'weekly', days: ['금'] } },
+      { title: '교실 비품 확인하기', due: '', category: '기타' },
+    ].map((task) => ({ id: CD.uid(), category: '', memo: '', repeat: null, doneAt: 0, ...task }));
     s.links = [
       { id: CD.uid(), title: 'EBS 초등', url: 'https://primary.ebs.co.kr/', memo: '교과 영상' },
       { id: CD.uid(), title: '에듀넷', url: 'https://www.edunet.net/', memo: '교육 자료' },
@@ -521,6 +532,40 @@ try {
   }
   function checkItems(list) {
     return arr(list).map((x) => ({ id: idOr(x && x.id), title: str(x && x.title, 80), due: isoOr(x && x.due), createdAt: Number(x && x.createdAt) || Date.now(), done: doneMap(x && x.done), archived: !!x && x.archived === true })).filter((x) => x.title);
+  }
+  function taskDate(value) {
+    const day = typeof value === 'string' ? D.parse(value) : null;
+    return day && D.iso(day) === value ? value : '';
+  }
+  function taskRepeat(value) {
+    const r = obj(value);
+    if (r.kind === 'weekly') {
+      const days = TASK_WEEKDAYS.filter((day) => arr(r.days).includes(day));
+      if (days.length) return { kind: 'weekly', days };
+    }
+    if (r.kind === 'monthly' && Number.isInteger(r.day) && r.day >= 1 && r.day <= 31) return { kind: 'monthly', day: r.day };
+    return null;
+  }
+  function taskItems(value) {
+    const tasks = [];
+    const ids = new Set();
+    for (const item of arr(value)) {
+      const x = obj(item);
+      const title = typeof x.title === 'string' ? str(x.title, 80) : '';
+      if (!title) continue;
+      let id = idOr(x.id);
+      while (ids.has(id)) id = CD.uid();
+      ids.add(id);
+      const due = taskDate(x.due);
+      tasks.push({
+        id, title, due,
+        category: TASK_CATEGORIES.includes(x.category) ? x.category : '',
+        memo: typeof x.memo === 'string' ? str(x.memo, 200) : '',
+        repeat: due ? taskRepeat(x.repeat) : null,
+        doneAt: Number.isSafeInteger(x.doneAt) && x.doneAt > 0 && taskDate(D.iso(new Date(x.doneAt))) ? x.doneAt : 0,
+      });
+    }
+    return tasks;
   }
 
   function normalize(raw) {
@@ -574,6 +619,7 @@ try {
       entries: arr(b.entries).map((x) => ({ id: idOr(x && x.id), date: isoOr(x && x.date) || D.iso(), kind: x && x.kind === 'in' ? 'in' : 'out', item: str(x && x.item, 60), amount: Math.abs(Math.round(Number(x && x.amount) || 0)), memo: str(x && x.memo, 100) })).filter((x) => x.item),
     };
     s.events = arr(raw.events).map((x) => ({ id: idOr(x && x.id), date: isoOr(x && x.date), title: str(x && x.title, 60), scope: x && x.scope === 'class' ? 'class' : 'school', memo: str(x && x.memo, 100) })).filter((x) => x.date && x.title);
+    s.tasks = taskItems(raw.tasks);
     s.links = arr(raw.links).map((x) => ({ id: idOr(x && x.id), title: str(x && x.title, 40), url: str(x && x.url, 500), memo: str(x && x.memo, 60) })).filter((x) => x.title && /^https?:\/\//i.test(x.url));
     const gm = obj(raw.games);
     s.games.chosung = arr(gm.chosung).map((x) => ({ id: idOr(x && x.id), title: str(x && x.title, 30) || '낱말 묶음', words: arr(x && x.words).map((w) => str(w, 20)).filter(Boolean).slice(0, 200) }));
@@ -929,6 +975,8 @@ try {
     KEY,
     PREVIOUS_DAYS,
     DEFAULT_PERIODS,
+    TASK_CATEGORIES,
+    TASK_WEEKDAYS,
     get state() { return state; },
     get canSave() { return canSave; },
     get recoveredUnreadable() { return !!recovery; },
@@ -955,6 +1003,8 @@ try {
     isOn,
     students,
     studentById,
+    taskDate,
+    taskRepeat,
     blank,
   };
 })(window.CD = window.CD || {});
@@ -1525,23 +1575,31 @@ try {
   /* ---------- 알림 ---------- */
   let toastTimer = 0;
   let toastFn = null;
+  let toastReturnFocus = null;
   function toast(msg, opt) {
     const o = opt || {};
     const t = document.getElementById('toast');
     const action = document.getElementById('toastAction');
     document.getElementById('toastMsg').textContent = msg;
     toastFn = o.fn || null;
+    t.classList.toggle('teacher-only', !!o.teacherOnly);
     action.hidden = !o.action;
     action.textContent = o.action || '';
     if (t.showPopover) {
       try { if (t.matches(':popover-open')) t.hidePopover(); t.showPopover(); } catch (e) { /* 지원 안 함 */ }
     }
     requestAnimationFrame(() => t.classList.add('show'));
+    if (o.focusAction && !t.contains(document.activeElement)) {
+      toastReturnFocus = document.activeElement;
+      action.focus({ preventScroll: true });
+    }
     clearTimeout(toastTimer);
     toastTimer = setTimeout(hideToast, o.action ? 7000 : 3400);
   }
   function hideToast() {
     const t = document.getElementById('toast');
+    if (t.contains(document.activeElement)) toastReturnFocus?.focus({ preventScroll: true });
+    toastReturnFocus = null;
     t.classList.remove('show');
     setTimeout(() => {
       if (!t.classList.contains('show') && t.hidePopover) { try { t.hidePopover(); } catch (e) { /* 닫힘 */ } }
@@ -1616,7 +1674,8 @@ try {
   /**
    * 입력 창
    * CD.form({ title, submit: '저장', fields: [{ name, label, type, value, required, options, placeholder, hint, min, max, step }], onSubmit(values) → false면 닫지 않음, extra: [{ label, danger, fn }] })
-   * type: text | textarea | date | time | number | select | seg | lines(줄마다 하나)
+   * type: text | textarea | date | time | number | select | seg | checks | lines(줄마다 하나)
+   * showWhen: { name, value }로 다른 고르기 상자의 값에 따라 칸을 보여 준다.
    */
   function form(o) {
     const dlg = document.getElementById('formDlg');
@@ -1660,10 +1719,21 @@ try {
           input.focus = () => input.querySelector('input').focus();
         }
       }
-      controls[fd.name] = { fd, input };
       const lab = group ? h('span', { id: labelId, class: 'field-label', text: fd.label }) : h('label', { for: id, text: fd.label });
-      f.append(h('div', { class: 'field' + (fd.wide ? ' wide' : '') }, lab, input, fd.hint ? h('p', { class: 'help small', text: fd.hint }) : null));
+      const field = h('div', { class: 'field' + (fd.wide ? ' wide' : '') }, lab, input, fd.hint ? h('p', { class: 'help small', text: fd.hint }) : null);
+      controls[fd.name] = { fd, input, field };
+      f.append(field);
     });
+    const conditional = Object.values(controls).filter(({ fd }) => fd.showWhen);
+    if (conditional.length) {
+      const update = () => {
+        for (const { fd: { showWhen }, field } of conditional) {
+          field.hidden = controls[showWhen.name].input.value !== showWhen.value;
+        }
+      };
+      f.addEventListener('change', update);
+      update();
+    }
     const err = h('p', { class: 'form-error', role: 'alert', hidden: true });
     const extras = (o.extra || []).map((x) => h('button', { type: 'button', class: 'btn' + (x.danger ? ' danger' : ''), text: x.label, data: { formWrite: '' }, on: { click: () => { dlg.close(); x.fn(); } } }));
     const actions = h('div', { class: 'row-btns end' },
@@ -1675,7 +1745,8 @@ try {
       e.preventDefault();
       if (dlg.hasAttribute('data-stale')) return;
       const values = {};
-      for (const [name, { fd, input }] of Object.entries(controls)) {
+      for (const [name, { fd, input, field }] of Object.entries(controls)) {
+        if (field.hidden) continue;
         let v;
         if (fd.type === 'seg') v = (f.querySelector('input[name="' + name + '"]:checked') || {}).value || '';
         else if (fd.type === 'checks') v = Array.from(f.querySelectorAll('input[name="' + name + '"]:checked')).map((x) => x.value);
@@ -2550,17 +2621,19 @@ try {
     if (on === document.body.classList.contains('big')) return;
     const focused = document.activeElement;
     const lock = on && CD.ui.privacy.close();
-    const attendance = current && current.id === 'attendance';
+    const id = current?.id;
+    const attendance = id === 'attendance';
+    const tasks = id === 'tasks';
     if (on) {
       CD.sheetPass = 0;
-      if (lock || attendance) document.querySelectorAll('dialog[open]').forEach((dlg) => dlg.close('cancel'));
+      if (lock || attendance || tasks) document.querySelectorAll('dialog[open]').forEach((dlg) => dlg.close('cancel'));
     }
     document.body.classList.toggle('big', on);
     els.bigBtn.textContent = on ? '작게 보기' : '크게 보기';
     els.bigExit.hidden = !on;
     setNavOpen(false);
-    // 이름이나 사유를 그리는 화면만 바꾼다. 게임과 돌림판은 이어서 진행한다.
-    if (lock || attendance || (current && current.id === 'reading')) render();
+    // 교사에게만 보이는 내용이 있는 화면을 다시 그린다. 게임과 돌림판은 이어서 진행한다.
+    if (lock || attendance || tasks || id === 'home' || id === 'reading') render();
     else CD.backupFile.renderBar();
     if (on && (els.rail.contains(focused) || focused.matches('.page-actions .teacher-only'))) els.bigExit.focus({ preventScroll: true });
     if (!on && focused === els.bigExit) (mobile.matches ? els.menuBtn : els.bigBtn).focus({ preventScroll: true });
@@ -2858,6 +2931,9 @@ try {
     // 칭찬 온도계 한 줄
     const praise = CD.praiseBar ? CD.praiseBar() : null;
     if (praise) right.append(h('section', { class: 'section praise-section' }, praise));
+
+    const tasks = CD.tasksToday(s, today);
+    if (tasks) right.append(tasks);
 
     // 다가오는 행사
     if (store.isOn('events')) {
@@ -5832,6 +5908,283 @@ try {
 })(window.CD = window.CD || {});
 } catch (e) { setTimeout(() => { throw e; }); }
 
+/* ==== js/modules/tasks.js ==== */
+try {
+/*
+ * 업무 할 일 — 교사의 마감일과 반복 업무
+ * 반복 업무 한 건에 돌아오는 마감일을 하나만 두고, 끝낼 때 지난 회차를 따로 남긴다.
+ */
+(function (CD) {
+  'use strict';
+
+  const h = CD.h;
+  const D = CD.date;
+  const store = CD.store;
+  const title = '업무 할 일';
+  const addSelector = '.task-add';
+  const homeSelector = '.today-tasks .text-btn';
+  const historySelector = '.task-history summary';
+  const big = () => document.body.classList.contains('big');
+  let historyOpen = false;
+
+  function dueOnOrAfter(repeat, from) {
+    if (repeat.kind === 'weekly') {
+      const weekday = D.WEEK.indexOf(D.weekday(from));
+      const offset = Math.min(...repeat.days.map((day) => (D.WEEK.indexOf(day) - weekday + 7) % 7));
+      return D.addDays(from, offset);
+    }
+    const date = D.parse(from);
+    const setDay = () => {
+      const last = new Date(date.getFullYear(), date.getMonth() + 1, 0).getDate();
+      date.setDate(Math.min(repeat.day, last));
+    };
+    setDay();
+    if (D.iso(date) < from) {
+      date.setMonth(date.getMonth() + 1, 1);
+      setDay();
+    }
+    return D.iso(date);
+  }
+
+  function save(focusAt) {
+    store.save();
+    CD.refresh();
+    const focus = () => {
+      const target = document.querySelector(focusAt) || document.querySelector(addSelector + ', ' + homeSelector);
+      target?.focus({ preventScroll: true });
+    };
+    const dlg = document.getElementById('formDlg');
+    if (dlg.open) dlg.addEventListener('close', focus, { once: true });
+    else focus();
+  }
+  const editSelector = (id) => '[data-task-edit="' + CSS.escape(id) + '"]';
+  const checkSelector = (id) => '[data-task-check="' + CSS.escape(id) + '"]';
+
+  function undoToast(message, state, undo, focusAt, focusAction) {
+    CD.ui.toast(message, {
+      teacherOnly: true, action: '되돌리기', focusAction,
+      fn() {
+        if (big()) return;
+        if (store.state !== state || !undo()) {
+          CD.ui.toast('자료가 바뀌어 되돌리지 못했어요.', { teacherOnly: true });
+          return;
+        }
+        save(focusAt);
+      },
+    });
+  }
+
+  function edit(task) {
+    if (big()) return;
+    const s = store.state;
+    const repeat = task && task.repeat;
+    CD.ui.form({
+      title: task ? '할 일 고치기' : '할 일 더하기',
+      submit: task ? '저장' : '더하기',
+      fields: [
+        { name: 'title', label: '할 일 제목', value: task?.title, required: true, maxlength: 80, wide: true },
+        { name: 'due', label: '마감일', type: 'date', value: task?.due },
+        { name: 'category', label: '분류', type: 'select', value: task?.category, options: [
+          { value: '', label: '분류 없음' }, ...store.TASK_CATEGORIES.map((value) => ({ value, label: value })),
+        ] },
+        { name: 'repeat', label: '반복', type: 'select', value: repeat?.kind, wide: true, options: [
+          { value: '', label: '한 번만' }, { value: 'weekly', label: '매주' }, { value: 'monthly', label: '매월' },
+        ] },
+        { name: 'taskWeekdays', label: '반복할 요일', type: 'checks', value: repeat?.days, wide: true, showWhen: { name: 'repeat', value: 'weekly' },
+          options: store.TASK_WEEKDAYS.map((day) => ({ value: day, label: day })),
+          hint: '마감일에 적은 날부터 골라 둔 요일을 찾아요. 비워 두면 오늘부터 찾아요.' },
+        { name: 'monthDay', label: '반복할 날짜', type: 'number', value: repeat?.day, min: 1, max: 31, step: 1, wide: true, showWhen: { name: 'repeat', value: 'monthly' },
+          hint: '마감일에 적은 날부터 첫 회차를 잡아요. 비워 두면 오늘부터 잡아요. 그 달에 없는 날짜는 말일로 잡아요.' },
+        { name: 'memo', label: '메모', value: task?.memo, maxlength: 200, wide: true },
+      ],
+      extra: task ? [{ label: '지우기', danger: true, fn: () => remove(task, true) }] : [],
+      onSubmit(v) {
+        const due = store.taskDate(v.due);
+        if (v.due && !due) return '마감일을 확인해 주세요.';
+        const repeat = store.taskRepeat({ kind: v.repeat, days: v.taskWeekdays, day: v.monthDay });
+        if (v.repeat === 'weekly' && !repeat) return '반복할 요일을 하나 이상 골라 주세요.';
+        if (v.repeat === 'monthly' && !repeat) return '반복할 날짜를 1일부터 31일 사이에서 골라 주세요.';
+        const date = repeat ? store.taskDate(dueOnOrAfter(repeat, due || D.iso())) : due;
+        if (repeat && !date) return '반복할 날짜를 확인해 주세요.';
+        if (big() || s !== store.state) return false;
+        const next = { id: task?.id || CD.uid(), title: v.title.slice(0, 80), due: date, category: v.category, memo: v.memo.slice(0, 200), repeat, doneAt: 0 };
+        if (task) {
+          const at = s.tasks.indexOf(task);
+          if (at < 0) return false;
+          s.tasks[at] = next;
+        } else s.tasks.push(next);
+        save(editSelector(next.id));
+      },
+    });
+  }
+
+  function complete(task, e) {
+    if (big() || task.doneAt) return;
+    const s = store.state;
+    const list = s.tasks;
+    const at = list.indexOf(task);
+    if (at < 0) return;
+    const button = e.currentTarget;
+    const inHome = !!button.closest('.today-tasks');
+    const checks = Array.from(button.closest(inHome ? '.today-tasks' : '.view-tasks').querySelectorAll('[data-task-check]'));
+    const pos = checks.indexOf(button);
+    const adjacent = checks[pos + 1] || checks[pos - 1];
+    const from = task.repeat && store.taskDate(D.addDays(task.due, 1));
+    const due = from && store.taskDate(dueOnOrAfter(task.repeat, from));
+    const upcoming = due ? { ...task, due } : null;
+    const done = { ...task, id: upcoming ? CD.uid() : task.id, doneAt: Date.now() };
+    list[at] = upcoming || done;
+    if (upcoming) list.push(done);
+    let focusAt = inHome ? homeSelector : historySelector;
+    if (adjacent) focusAt = checkSelector(adjacent.dataset.taskCheck);
+    else if (!inHome && upcoming) focusAt = checkSelector(upcoming.id);
+    save(focusAt);
+    undoToast(upcoming ? '할 일을 끝냈어요. 다음 마감은 ' + D.longDate(due) + '이에요.' : '할 일을 끝냈어요.', s, () => {
+      const current = list.indexOf(upcoming || done);
+      const history = list.indexOf(done);
+      if (current < 0 || history < 0) return false;
+      list[current] = task;
+      if (upcoming) list.splice(history, 1);
+      return true;
+    }, checkSelector(task.id), e.detail === 0);
+  }
+
+  function restore(task, e) {
+    if (big()) return;
+    const s = store.state;
+    const at = s.tasks.indexOf(task);
+    if (at < 0) return;
+    const restored = { ...task, repeat: null, doneAt: 0 };
+    s.tasks[at] = restored;
+    save(editSelector(restored.id));
+    undoToast('할 일을 되살렸어요.', s, () => {
+      const current = s.tasks.indexOf(restored);
+      if (current < 0) return false;
+      s.tasks[current] = task;
+      return true;
+    }, historySelector, e.detail === 0);
+  }
+
+  function remove(task, focusAction) {
+    if (big() || store.hasPendingExternal) return;
+    const s = store.state;
+    const at = s.tasks.indexOf(task);
+    if (at < 0) return;
+    s.tasks.splice(at, 1);
+    save(task.doneAt ? historySelector : addSelector);
+    undoToast(task.doneAt ? '끝낸 일을 지웠어요.' : '할 일을 지웠어요.', s, () => {
+      if (s.tasks.includes(task)) return false;
+      s.tasks.splice(at, 0, task);
+      return true;
+    }, task.doneAt ? historySelector : editSelector(task.id), focusAction);
+  }
+
+  const byDue = (a, b) => {
+    if (!a.due || !b.due) return Number(!a.due) - Number(!b.due);
+    return a.due.localeCompare(b.due);
+  };
+  const dueToday = (task, today) => !task.doneAt && task.due && task.due <= today;
+
+  function taskName(task, compact) {
+    const repeat = task.repeat;
+    const rule = repeat && (repeat.kind === 'weekly' ? '매주 ' + repeat.days.join('·') : '매월 ' + repeat.day + '일');
+    return h('span', { class: 'task-name' },
+      h('span', { class: 'task-title', text: task.title }),
+      !compact && task.category ? h('span', { class: 'task-category', text: task.category }) : null,
+      !compact && rule ? h('span', { class: 'task-repeat', text: rule }) : null);
+  }
+
+  function activeRows(list, compact = false) {
+    return h('ul', { class: 'task-list ruled', role: 'list' }, list.map((task) => {
+      const check = h('button', {
+        type: 'button', class: 'icon-btn task-check', data: { taskCheck: task.id },
+        aria: { pressed: 'false', label: task.title + ' 끝내기' },
+        on: { click: (e) => complete(task, e) },
+      }, h('span', { class: 'task-box', aria: { hidden: 'true' } }));
+      const date = task.due ? h('span', { class: 'task-date num' }, h('b', { text: D.dday(task.due) }),
+        compact ? null : h('time', { datetime: task.due, text: D.shortDate(task.due) })) : null;
+      const line = compact ? h('div', { class: 'task-line' }, taskName(task, true), date)
+        : h('button', { type: 'button', class: 'task-line', data: { taskEdit: task.id }, on: { click: () => edit(task) } },
+          taskName(task), date, h('span', { class: 'sr-only', text: ' 고치기' }));
+      return h('li', null, check, line);
+    }));
+  }
+
+  function history(list) {
+    const details = h('details', { class: 'section task-history', open: historyOpen },
+      h('summary', null, CD.icon('down'), h('span', { class: 'num', text: '끝낸 일 ' + list.length + '개' })),
+      h('p', { class: 'task-history-note help small', text: '‘지우기’로 끝낸 일을 정리해요.' +
+        (list.some((task) => task.repeat) ? ' 반복 업무의 지난 회차는 한 번만 하는 일로 되살려요.' : '') }));
+    details.append(h('ul', { class: 'task-list task-history-list ruled', role: 'list' }, list.map((task) => {
+      const day = D.iso(new Date(task.doneAt));
+      return h('li', null, CD.icon('check', 'task-done-mark'),
+        h('div', null, taskName(task), h('div', { class: 'task-history-dates num' },
+          h('time', { datetime: day, text: D.shortDate(day) + ' 끝냄' }),
+          task.due ? h('time', { datetime: task.due, text: D.shortDate(task.due) + ' 마감' }) : null)),
+        h('div', { class: 'row-btns task-history-actions' },
+          CD.ui.btn('되살리기', (e) => restore(task, e), 'quiet sm', { aria: { label: task.title + ' 되살리기' } }),
+          CD.ui.btn('지우기', (e) => remove(task, e.detail === 0), 'quiet sm', { aria: { label: task.title + ' 기록 지우기' } })));
+    })));
+    return details;
+  }
+
+  function render(root) {
+    if (big()) {
+      root.append(CD.ui.page(title, [], h('p', { class: 'help', text: '교사 화면에서 볼 수 있어요.' })));
+      return;
+    }
+    const today = D.iso();
+    const sunday = D.addDays(today, (7 - D.WEEK.indexOf(D.weekday(today))) % 7);
+    const groups = [[], [], [], [], []];
+    const headings = ['지난 마감', '오늘', '이번 주', '나중', '날짜 없음'];
+    const done = [];
+    for (const task of store.state.tasks.slice().sort(byDue)) {
+      if (task.doneAt) done.push(task);
+      else if (!task.due) groups[4].push(task);
+      else if (task.due < today) groups[0].push(task);
+      else if (task.due === today) groups[1].push(task);
+      else if (task.due <= sunday) groups[2].push(task);
+      else groups[3].push(task);
+    }
+    done.sort((a, b) => b.doneAt - a.doneAt);
+    const sections = groups.map((list, i) => list.length ? h('section', { class: 'section' }, h('h2', { text: headings[i] }), activeRows(list)) : null);
+    const add = CD.ui.btn('할 일 더하기', () => edit(null), 'primary task-add');
+    root.append(CD.ui.page(title, [add],
+      sections.some(Boolean) ? sections : CD.ui.empty('남은 할 일이 없어요', '할 일을 더해서 마감일이나 반복할 날을 적어 보세요.'),
+      done.length ? history(done) : null));
+  }
+
+  function renderToday(s, today) {
+    if (big() || !store.isOn('tasks')) return null;
+    const list = s.tasks.filter((t) => dueToday(t, today)).sort(byDue);
+    const limit = 3;
+    return h('section', { class: 'section today-tasks teacher-only' },
+      h('div', { class: 'section-head' }, h('h2', { text: '오늘까지 할 업무' }), h('a', { class: 'text-btn', href: '#/tasks', text: '전체 보기' })),
+      list.length ? activeRows(list.slice(0, limit), true) : h('p', { class: 'ruled help small task-home-empty', text: '밀린 일과 오늘 마감인 일이 없어요.' }),
+      list.length > limit ? h('p', { class: 'help small task-home-more num', text: '그 밖에 ' + (list.length - limit) + '개' }) : null);
+  }
+
+  CD.tasksToday = renderToday;
+  CD.modules.register({
+    id: 'tasks', title, group: 'manage', order: 215,
+    badge(s) {
+      const today = D.iso();
+      return s.tasks.filter((t) => dueToday(t, today)).length || '';
+    },
+    render,
+    leave(changed) {
+      if (!changed) {
+        historyOpen = document.querySelector('.task-history')?.open ?? historyOpen;
+        return;
+      }
+      historyOpen = false;
+      const dlg = document.getElementById('formDlg');
+      if (dlg.open) dlg.close('cancel');
+    },
+  });
+})(window.CD = window.CD || {});
+} catch (e) { setTimeout(() => { throw e; }); }
+
 /* ==== js/modules/events.js ==== */
 try {
 /*
@@ -8595,6 +8948,7 @@ try {
     missions: '반 전체 미션 성공 확인',
     students: '모든 체크가 함께 쓰는 명단',
     budget: '받은 돈과 쓴 돈 장부',
+    tasks: '교사 업무의 마감일과 반복할 날 정하기',
     events: '학교·학급 행사와 D-day',
     links: '자주 여는 학습 사이트',
     games: '초성 퀴즈, OX 퀴즈, 스피드 퀴즈, 가위바위보, 빙고 등 게임 아홉 가지',

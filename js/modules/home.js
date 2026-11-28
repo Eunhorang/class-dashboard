@@ -191,6 +191,9 @@
     const praise = CD.praiseBar ? CD.praiseBar() : null;
     if (praise) right.append(h('section', { class: 'section praise-section' }, praise));
 
+    const tasks = CD.tasksToday(s, today);
+    if (tasks) right.append(tasks);
+
     // 다가오는 행사
     if (store.isOn('events')) {
       // 나이스 학사일정도 함께(교사가 같은 날 같은 이름으로 넣은 행사는 하나만)

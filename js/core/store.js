@@ -23,6 +23,8 @@
     { label: '6교시', start: '13:50', end: '14:30' },
   ];
   const DAYS = ['월', '화', '수', '목', '금'];
+  const TASK_CATEGORIES = ['공문', '나이스', '학부모', '기타'];
+  const TASK_WEEKDAYS = D.WEEK.slice(1).concat(D.WEEK[0]);
 
   /* ---------- 빈 자료 ---------- */
   function blank() {
@@ -45,6 +47,8 @@
       roles: { list: [], log: {} },
       budget: { base: 0, entries: [] },
       events: [],
+      // 업무 할 일: 같은 배열에 할 일과 끝낸 회차를 담는다. doneAt이 0이면 할 일
+      tasks: [],
       links: [],
       games: { chosung: [], ox: [], updown: { min: 1, max: 100 }, ten: { target: 10 }, speed: { sec: 90, set: '' }, bingo: { max: 50 }, memory: { n: 9, sec: 10, mix: false }, tap: { n: 25 } },
       pick: { picks: [] },
@@ -138,6 +142,13 @@
       { id: CD.uid(), date: wd(10), title: '독서 골든벨', scope: 'class', memo: '' },
       { id: CD.uid(), date: wd(26), title: '학예회', scope: 'school', memo: '' },
     ];
+    const friday = D.addDays(today, (5 - D.WEEK.indexOf(D.weekday(today)) + 7) % 7);
+    s.tasks = [
+      { title: '현장체험학습 공문 제출하기', due: pd(1), category: '공문', memo: '결재를 확인하고 제출해요.' },
+      { title: '학부모 상담 시간 안내하기', due: today, category: '학부모' },
+      { title: '주간 학습 안내 올리기', due: friday, repeat: { kind: 'weekly', days: ['금'] } },
+      { title: '교실 비품 확인하기', due: '', category: '기타' },
+    ].map((task) => ({ id: CD.uid(), category: '', memo: '', repeat: null, doneAt: 0, ...task }));
     s.links = [
       { id: CD.uid(), title: 'EBS 초등', url: 'https://primary.ebs.co.kr/', memo: '교과 영상' },
       { id: CD.uid(), title: '에듀넷', url: 'https://www.edunet.net/', memo: '교육 자료' },
@@ -177,6 +188,40 @@
   }
   function checkItems(list) {
     return arr(list).map((x) => ({ id: idOr(x && x.id), title: str(x && x.title, 80), due: isoOr(x && x.due), createdAt: Number(x && x.createdAt) || Date.now(), done: doneMap(x && x.done), archived: !!x && x.archived === true })).filter((x) => x.title);
+  }
+  function taskDate(value) {
+    const day = typeof value === 'string' ? D.parse(value) : null;
+    return day && D.iso(day) === value ? value : '';
+  }
+  function taskRepeat(value) {
+    const r = obj(value);
+    if (r.kind === 'weekly') {
+      const days = TASK_WEEKDAYS.filter((day) => arr(r.days).includes(day));
+      if (days.length) return { kind: 'weekly', days };
+    }
+    if (r.kind === 'monthly' && Number.isInteger(r.day) && r.day >= 1 && r.day <= 31) return { kind: 'monthly', day: r.day };
+    return null;
+  }
+  function taskItems(value) {
+    const tasks = [];
+    const ids = new Set();
+    for (const item of arr(value)) {
+      const x = obj(item);
+      const title = typeof x.title === 'string' ? str(x.title, 80) : '';
+      if (!title) continue;
+      let id = idOr(x.id);
+      while (ids.has(id)) id = CD.uid();
+      ids.add(id);
+      const due = taskDate(x.due);
+      tasks.push({
+        id, title, due,
+        category: TASK_CATEGORIES.includes(x.category) ? x.category : '',
+        memo: typeof x.memo === 'string' ? str(x.memo, 200) : '',
+        repeat: due ? taskRepeat(x.repeat) : null,
+        doneAt: Number.isSafeInteger(x.doneAt) && x.doneAt > 0 && taskDate(D.iso(new Date(x.doneAt))) ? x.doneAt : 0,
+      });
+    }
+    return tasks;
   }
 
   function normalize(raw) {
@@ -230,6 +275,7 @@
       entries: arr(b.entries).map((x) => ({ id: idOr(x && x.id), date: isoOr(x && x.date) || D.iso(), kind: x && x.kind === 'in' ? 'in' : 'out', item: str(x && x.item, 60), amount: Math.abs(Math.round(Number(x && x.amount) || 0)), memo: str(x && x.memo, 100) })).filter((x) => x.item),
     };
     s.events = arr(raw.events).map((x) => ({ id: idOr(x && x.id), date: isoOr(x && x.date), title: str(x && x.title, 60), scope: x && x.scope === 'class' ? 'class' : 'school', memo: str(x && x.memo, 100) })).filter((x) => x.date && x.title);
+    s.tasks = taskItems(raw.tasks);
     s.links = arr(raw.links).map((x) => ({ id: idOr(x && x.id), title: str(x && x.title, 40), url: str(x && x.url, 500), memo: str(x && x.memo, 60) })).filter((x) => x.title && /^https?:\/\//i.test(x.url));
     const gm = obj(raw.games);
     s.games.chosung = arr(gm.chosung).map((x) => ({ id: idOr(x && x.id), title: str(x && x.title, 30) || '낱말 묶음', words: arr(x && x.words).map((w) => str(w, 20)).filter(Boolean).slice(0, 200) }));
@@ -585,6 +631,8 @@
     KEY,
     PREVIOUS_DAYS,
     DEFAULT_PERIODS,
+    TASK_CATEGORIES,
+    TASK_WEEKDAYS,
     get state() { return state; },
     get canSave() { return canSave; },
     get recoveredUnreadable() { return !!recovery; },
@@ -611,6 +659,8 @@
     isOn,
     students,
     studentById,
+    taskDate,
+    taskRepeat,
     blank,
   };
 })(window.CD = window.CD || {});

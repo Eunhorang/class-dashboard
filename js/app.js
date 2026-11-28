@@ -143,17 +143,19 @@
     if (on === document.body.classList.contains('big')) return;
     const focused = document.activeElement;
     const lock = on && CD.ui.privacy.close();
-    const attendance = current && current.id === 'attendance';
+    const id = current?.id;
+    const attendance = id === 'attendance';
+    const tasks = id === 'tasks';
     if (on) {
       CD.sheetPass = 0;
-      if (lock || attendance) document.querySelectorAll('dialog[open]').forEach((dlg) => dlg.close('cancel'));
+      if (lock || attendance || tasks) document.querySelectorAll('dialog[open]').forEach((dlg) => dlg.close('cancel'));
     }
     document.body.classList.toggle('big', on);
     els.bigBtn.textContent = on ? '작게 보기' : '크게 보기';
     els.bigExit.hidden = !on;
     setNavOpen(false);
-    // 이름이나 사유를 그리는 화면만 바꾼다. 게임과 돌림판은 이어서 진행한다.
-    if (lock || attendance || (current && current.id === 'reading')) render();
+    // 교사에게만 보이는 내용이 있는 화면을 다시 그린다. 게임과 돌림판은 이어서 진행한다.
+    if (lock || attendance || tasks || id === 'home' || id === 'reading') render();
     else CD.backupFile.renderBar();
     if (on && (els.rail.contains(focused) || focused.matches('.page-actions .teacher-only'))) els.bigExit.focus({ preventScroll: true });
     if (!on && focused === els.bigExit) (mobile.matches ? els.menuBtn : els.bigBtn).focus({ preventScroll: true });

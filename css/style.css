@@ -232,6 +232,54 @@ input:focus, select:focus, textarea:focus { border-color: var(--blue); outline: 
 .count b { font-size: 1.3rem; font-weight: 800; }
 .count small { font-size: 0.95rem; font-weight: 600; color: var(--ink-3); }
 
+/* ---------- 업무 할 일 ---------- */
+.task-list { list-style: none; margin: 0; padding: 0; }
+.task-list > li { display: flex; align-items: center; border-bottom: 1px solid var(--rule); }
+.task-check { flex: none; }
+.task-box { width: 1.15rem; height: 1.15rem; border: 1.5px solid var(--field-line); border-radius: 4px; }
+.task-check:hover .task-box { border-color: var(--ink); }
+.task-line {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  min-width: 0;
+  min-height: 2.75rem;
+  padding: 0.5rem 0.55rem 0.5rem 0.25rem;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+}
+button.task-line { cursor: pointer; }
+button.task-line:hover { background: var(--paper-2); }
+.task-name { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0.2rem 0.6rem; min-width: 0; }
+.task-title { min-width: 0; font-size: 1.1rem; font-weight: 700; }
+.task-category, .task-repeat, .task-date time, .task-history-dates { font-size: 0.85rem; font-weight: 700; color: var(--ink-3); }
+.task-category { padding: 0 0.35rem; border: 1px solid var(--rule); border-radius: 4px; }
+.task-date { display: flex; flex: none; align-items: baseline; gap: 0.65rem; white-space: nowrap; }
+.task-date time { min-width: 4rem; text-align: right; }
+.today-tasks .task-title { font-size: 1rem; }
+.task-home-empty { padding: 0.7rem 0.25rem; }
+.task-home-more { padding: 0.4rem 0.25rem 0; }
+.task-history { margin-top: 1.8rem; }
+.task-history summary { display: flex; align-items: center; gap: 0.4rem; min-height: 2.75rem; list-style: none; font-size: 1.1rem; font-weight: 800; cursor: pointer; }
+.task-history summary::-webkit-details-marker { display: none; }
+.task-history[open] summary .i { transform: rotate(180deg); }
+.task-history-note { padding-bottom: 0.6rem; }
+.task-history-list > li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 0.45rem 0.75rem; padding: 0.65rem 0.35rem; }
+.task-done-mark { color: var(--stamp); }
+.task-history-dates { display: flex; gap: 0.2rem 0.75rem; flex-wrap: wrap; }
+.check-grid:has([name="taskWeekdays"]) { grid-template-columns: repeat(auto-fit, minmax(3.6rem, 1fr)); }
+@media (max-width: 560px) {
+  .task-date { flex-direction: column; align-items: flex-end; gap: 0; }
+  .task-date time { min-width: 0; }
+  .task-history-list > li { grid-template-columns: auto minmax(0, 1fr); }
+  .task-history-actions { grid-column: 2; }
+}
+
 /* ---------- 도장 체크판 ---------- */
 .board-head { display: flex; align-items: center; flex-wrap: wrap; gap: 0.5rem 1rem; padding-bottom: 0.8rem; }
 .board-head h2 { font-size: 1.45rem; font-weight: 800; letter-spacing: -0.02em; }

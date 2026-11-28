@@ -42,6 +42,7 @@ const SOURCES = [
   'js/modules/sheet.js',
   'js/modules/seats.js',
   'js/modules/budget.js',
+  'js/modules/tasks.js',
   'js/modules/events.js',
   'js/modules/links.js',
   'js/data/quiz-bank.js',

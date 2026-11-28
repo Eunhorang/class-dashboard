@@ -10,23 +10,31 @@
   /* ---------- 알림 ---------- */
   let toastTimer = 0;
   let toastFn = null;
+  let toastReturnFocus = null;
   function toast(msg, opt) {
     const o = opt || {};
     const t = document.getElementById('toast');
     const action = document.getElementById('toastAction');
     document.getElementById('toastMsg').textContent = msg;
     toastFn = o.fn || null;
+    t.classList.toggle('teacher-only', !!o.teacherOnly);
     action.hidden = !o.action;
     action.textContent = o.action || '';
     if (t.showPopover) {
       try { if (t.matches(':popover-open')) t.hidePopover(); t.showPopover(); } catch (e) { /* 지원 안 함 */ }
     }
     requestAnimationFrame(() => t.classList.add('show'));
+    if (o.focusAction && !t.contains(document.activeElement)) {
+      toastReturnFocus = document.activeElement;
+      action.focus({ preventScroll: true });
+    }
     clearTimeout(toastTimer);
     toastTimer = setTimeout(hideToast, o.action ? 7000 : 3400);
   }
   function hideToast() {
     const t = document.getElementById('toast');
+    if (t.contains(document.activeElement)) toastReturnFocus?.focus({ preventScroll: true });
+    toastReturnFocus = null;
     t.classList.remove('show');
     setTimeout(() => {
       if (!t.classList.contains('show') && t.hidePopover) { try { t.hidePopover(); } catch (e) { /* 닫힘 */ } }
@@ -101,7 +109,8 @@
   /**
    * 입력 창
    * CD.form({ title, submit: '저장', fields: [{ name, label, type, value, required, options, placeholder, hint, min, max, step }], onSubmit(values) → false면 닫지 않음, extra: [{ label, danger, fn }] })
-   * type: text | textarea | date | time | number | select | seg | lines(줄마다 하나)
+   * type: text | textarea | date | time | number | select | seg | checks | lines(줄마다 하나)
+   * showWhen: { name, value }로 다른 고르기 상자의 값에 따라 칸을 보여 준다.
    */
   function form(o) {
     const dlg = document.getElementById('formDlg');
@@ -145,10 +154,21 @@
           input.focus = () => input.querySelector('input').focus();
         }
       }
-      controls[fd.name] = { fd, input };
       const lab = group ? h('span', { id: labelId, class: 'field-label', text: fd.label }) : h('label', { for: id, text: fd.label });
-      f.append(h('div', { class: 'field' + (fd.wide ? ' wide' : '') }, lab, input, fd.hint ? h('p', { class: 'help small', text: fd.hint }) : null));
+      const field = h('div', { class: 'field' + (fd.wide ? ' wide' : '') }, lab, input, fd.hint ? h('p', { class: 'help small', text: fd.hint }) : null);
+      controls[fd.name] = { fd, input, field };
+      f.append(field);
     });
+    const conditional = Object.values(controls).filter(({ fd }) => fd.showWhen);
+    if (conditional.length) {
+      const update = () => {
+        for (const { fd: { showWhen }, field } of conditional) {
+          field.hidden = controls[showWhen.name].input.value !== showWhen.value;
+        }
+      };
+      f.addEventListener('change', update);
+      update();
+    }
     const err = h('p', { class: 'form-error', role: 'alert', hidden: true });
     const extras = (o.extra || []).map((x) => h('button', { type: 'button', class: 'btn' + (x.danger ? ' danger' : ''), text: x.label, data: { formWrite: '' }, on: { click: () => { dlg.close(); x.fn(); } } }));
     const actions = h('div', { class: 'row-btns end' },
@@ -160,7 +180,8 @@
       e.preventDefault();
       if (dlg.hasAttribute('data-stale')) return;
       const values = {};
-      for (const [name, { fd, input }] of Object.entries(controls)) {
+      for (const [name, { fd, input, field }] of Object.entries(controls)) {
+        if (field.hidden) continue;
         let v;
         if (fd.type === 'seg') v = (f.querySelector('input[name="' + name + '"]:checked') || {}).value || '';
         else if (fd.type === 'checks') v = Array.from(f.querySelectorAll('input[name="' + name + '"]:checked')).map((x) => x.value);
