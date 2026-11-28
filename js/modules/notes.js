@@ -9,14 +9,11 @@
   const h = CD.h;
   const D = CD.date;
   const store = CD.store;
+  const privacy = CD.ui.privacy;
 
   const CATS = [['life', '생활'], ['study', '학습'], ['friend', '교우 관계'], ['praise', '칭찬'], ['talk', '상담'], ['etc', '기타']];
   const CL = Object.fromEntries(CATS);
 
-  let revealed = false;   // 이번에 들어와서 가리개를 걷었는지
-  let lastAct = 0;        // 마지막으로 누르거나 친 때
-  const IDLE = 5 * 60 * 1000;
-  ['pointerdown', 'keydown'].forEach((t) => document.addEventListener(t, () => { lastAct = Date.now(); }, true));
   let catFilter = 'all';
   let query = '';
 
@@ -74,16 +71,8 @@
     CD.ui.toast('관찰 기록을 CSV 파일로 저장했어요. 학생 개인 기록이니 안전한 곳에 두세요.');
   }
 
-  function curtain(root) {
-    root.append(CD.ui.page('학생 관찰 기록', [],
-      h('div', { class: 'curtain' },
-        h('p', { class: 'empty-title', text: '학생 개인 기록이라 가려 두었어요' }),
-        h('p', { class: 'help', text: '교실 TV에 그대로 뜨지 않게 들어올 때마다 한 번 더 눌러야 보여요. 5분 동안 아무것도 누르지 않으면 다시 가려져요. 학생들이 화면을 보지 않을 때 열어 주세요.' }),
-        CD.ui.btn('기록 보기', () => { revealed = true; lastAct = Date.now(); if (document.body.classList.contains('big')) CD.setBig(false); else CD.refresh(); }, 'primary big'))));
-  }
-
   function render(root, ctx) {
-    if (!revealed) { curtain(root); return; }
+    if (!privacy.isOpen('notes')) { privacy.curtain(root, 'notes', '학생 관찰 기록'); return; }
     const s = store.state;
     const kids = s.students.slice().sort((a, b) => a.no - b.no);
     if (!kids.length) {
@@ -123,30 +112,43 @@
     // 오른쪽: 기록
     const filterSeg = h('div', { class: 'seg', role: 'radiogroup', aria: { label: '영역 고르기' } },
       [['all', '모두']].concat(CATS).map(([v, l]) => h('label', null,
-        h('input', { type: 'radio', name: 'ncat', value: v, checked: catFilter === v, on: { change: () => { catFilter = v; CD.refresh(); } } }),
+        h('input', { type: 'radio', name: 'ncat', value: v, checked: catFilter === v, on: { change: () => { catFilter = v; renderEntries(); } } }),
         h('span', { text: l }))));
     const search = h('input', { type: 'search', placeholder: '내용 찾기', value: query, aria: { label: '기록 내용 찾기' }, style: { 'max-width': '16rem' } });
-    search.addEventListener('input', CD.debounce(() => { query = search.value.trim(); CD.refresh(); const el = document.querySelector('.view-notes input[type="search"]'); if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); } }, 300));
-    const list = s.notes
-      .filter((n) => !sel || n.sids.includes(sel.id))
-      .filter((n) => catFilter === 'all' || n.cat === catFilter)
-      .filter((n) => !query || n.text.includes(query) || namesOf(n.sids).some((nm) => nm.includes(query)))
-      .sort((a, b) => b.date.localeCompare(a.date) || b.at - a.at);
-    const entries = list.length
-      ? h('ol', { class: 'note-log' }, list.map((n) => h('li', null,
-        h('div', { class: 'nl-head' },
-          h('b', { class: 'num', text: D.shortDate(n.date) }),
-          h('span', { class: 'kind', text: CL[n.cat] }),
-          h('span', { class: 'nl-who', text: namesOf(n.sids).join(', ') || '지운 학생' }),
-          CD.ui.btn('고치기', () => edit(n), 'quiet sm')),
-        h('p', { class: 'nl-text', text: n.text }))))
-      : CD.ui.empty(sel ? sel.name + ' 기록이 없어요' : '맞는 기록이 없어요', sel ? '‘기록 쓰기’로 오늘 본 모습을 남겨 보세요.' : null);
+    const entries = h('div');
+    function renderEntries() {
+      const list = s.notes
+        .filter((n) => !sel || n.sids.includes(sel.id))
+        .filter((n) => catFilter === 'all' || n.cat === catFilter)
+        .filter((n) => !query || n.text.includes(query) || namesOf(n.sids).some((nm) => nm.includes(query)))
+        .sort((a, b) => b.date.localeCompare(a.date) || b.at - a.at);
+      entries.replaceChildren(list.length
+        ? h('ol', { class: 'note-log' }, list.map((n) => h('li', null,
+          h('div', { class: 'nl-head' },
+            h('b', { class: 'num', text: D.shortDate(n.date) }),
+            h('span', { class: 'kind', text: CL[n.cat] }),
+            h('span', { class: 'nl-who', text: namesOf(n.sids).join(', ') || '지운 학생' }),
+            CD.ui.btn('고치기', () => edit(n), 'quiet sm')),
+          h('p', { class: 'nl-text', text: n.text }))))
+        : CD.ui.empty(sel ? sel.name + ' 기록이 없어요' : '맞는 기록이 없어요', sel ? '‘기록 쓰기’로 오늘 본 모습을 남겨 보세요.' : null));
+    }
+    let composing = false;
+    const searchEntries = () => {
+      const value = search.value.trim();
+      if (query === value) return;
+      query = value;
+      renderEntries();
+    };
+    search.addEventListener('compositionstart', () => { composing = true; });
+    search.addEventListener('compositionend', () => { composing = false; searchEntries(); });
+    search.addEventListener('input', (e) => { if (!composing && !e.isComposing) searchEntries(); });
+    renderEntries();
 
     root.append(CD.ui.page('학생 관찰 기록', [
       CD.ui.btn(sel ? sel.name + ' 기록 쓰기' : '기록 쓰기', () => edit(null, sel && sel.id), 'primary'),
       sel ? CD.ui.btn(sel.name + ' 한 장 보기', () => { CD.sheetPass = Date.now(); CD.go('sheet/' + sel.id); }) : null,
       s.notes.length ? CD.ui.btn('엑셀 파일로 저장', exportCsv, 'quiet') : null,
-      CD.ui.btn('가리기', () => { revealed = false; CD.refresh(); }, 'quiet'),
+      privacy.hideButton(),
     ].filter(Boolean),
     nudge,
     h('div', { class: 'split' },
@@ -160,9 +162,5 @@
     group: 'manage',
     order: 205,
     render,
-    tick() {
-      if (revealed && Date.now() - lastAct > IDLE && !document.querySelector('dialog[open]')) { revealed = false; CD.refresh(); }
-    },
-    leave(changed) { if (changed) revealed = false; },
   });
 })(window.CD = window.CD || {});

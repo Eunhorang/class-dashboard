@@ -9,6 +9,7 @@
   const h = CD.h;
   const D = CD.date;
   const store = CD.store;
+  const privacy = CD.ui.privacy;
 
   const LEVELS = [['top', '매우잘함'], ['good', '잘함'], ['fair', '보통(노력필요)']];
   const LL = Object.fromEntries(LEVELS);
@@ -17,10 +18,6 @@
   const KL = Object.fromEntries(KINDS);
   const SUBJECTS = ['국어', '수학', '사회', '과학', '영어', '도덕', '음악', '미술', '체육', '실과'];
 
-  let revealed = false;   // 이번에 들어와서 가리개를 걷었는지
-  let lastAct = 0;        // 마지막으로 누르거나 친 때
-  const IDLE = 5 * 60 * 1000;
-  ['pointerdown', 'keydown'].forEach((t) => document.addEventListener(t, () => { lastAct = Date.now(); }, true));
   let filter = 'all';     // all | perf | unit
 
   const one = (n) => String(Math.round(n * 10) / 10);
@@ -124,15 +121,6 @@
     });
     CD.download('평가-' + (s.profile.title || '학급').replace(/[\\/:*?"<>|\s]+/g, '-') + '-' + D.iso() + '.csv', '﻿' + lines.join('\r\n'), 'text/csv;charset=utf-8');
     CD.ui.toast('평가 결과를 CSV 파일로 저장했어요. 학생 평가 기록이니 안전한 곳에 두세요.');
-  }
-
-  /* ---------- 가리개 ---------- */
-  function curtain(root) {
-    root.append(CD.ui.page('평가', [],
-      h('div', { class: 'curtain' },
-        h('p', { class: 'empty-title', text: '학생 평가 결과라 가려 두었어요' }),
-        h('p', { class: 'help', text: '교실 TV에 그대로 뜨지 않게 들어올 때마다 한 번 더 눌러야 보여요. 5분 동안 아무것도 누르지 않으면 다시 가려져요. 학생들이 화면을 보지 않을 때 열어 주세요.' }),
-        CD.ui.btn('평가 보기', () => { revealed = true; lastAct = Date.now(); if (document.body.classList.contains('big')) CD.setBig(false); else CD.refresh(); }, 'primary big'))));
   }
 
   /* ---------- 수행평가: 학생마다 세 단계 중 하나 ---------- */
@@ -251,7 +239,7 @@
     const list = s.grades.slice().sort((a, b) => a.date.localeCompare(b.date) || a.at - b.at);
     const kids = s.students.filter((k) => !k.left || list.some((g) => g.res[k.id] != null)).sort(byNo);
     const units = list.filter((g) => g.kind === 'unit');
-    const actions = [CD.ui.btn('평가별로 보기', () => CD.go('grades'), 'primary'), list.length ? CD.ui.btn('엑셀 파일로 저장', exportCsv, 'quiet') : null, CD.ui.btn('가리기', () => { revealed = false; CD.refresh(); }, 'quiet')].filter(Boolean);
+    const actions = [CD.ui.btn('평가별로 보기', () => CD.go('grades'), 'primary'), list.length ? CD.ui.btn('엑셀 파일로 저장', exportCsv, 'quiet') : null, privacy.hideButton()].filter(Boolean);
     if (!list.length) {
       root.append(CD.ui.page('평가 · 학생별로 보기', actions, CD.ui.empty('아직 평가가 없어요', '평가를 만들고 결과를 적으면 여기에 학생별로 모여요.')));
       return;
@@ -282,7 +270,10 @@
 
   /* ---------- 평가별로 보기 ---------- */
   function render(root, ctx) {
-    if (!revealed) { curtain(root); return; }
+    if (!privacy.isOpen('grades')) {
+      privacy.curtain(root, 'grades', '평가', '학생 평가 결과라 가려 두었어요', '평가 보기');
+      return;
+    }
     if (!store.students().length) {
       root.append(CD.ui.page('평가', [], CD.ui.empty('학생 명단이 비어 있어요', '명단을 넣으면 학생마다 평가 결과를 적을 수 있어요.', CD.ui.btn('학생 명단 넣기', () => CD.go('students'), 'primary'))));
       return;
@@ -296,7 +287,7 @@
       CD.ui.btn('평가 만들기', () => editForm(null), 'primary'),
       all.length ? CD.ui.btn('학생별로 보기', () => CD.go('grades/students')) : null,
       all.length ? CD.ui.btn('엑셀 파일로 저장', exportCsv, 'quiet') : null,
-      CD.ui.btn('가리기', () => { revealed = false; CD.refresh(); }, 'quiet'),
+      privacy.hideButton(),
     ].filter(Boolean);
     if (!all.length) {
       root.append(CD.ui.page('평가', actions, CD.ui.empty('아직 평가가 없어요', '‘평가 만들기’로 수행평가나 단원평가를 만들고 학생마다 결과를 적어요.', CD.ui.btn('평가 만들기', () => editForm(null), 'primary'))));
@@ -355,9 +346,5 @@
       return s.grades.filter((g) => progress(g).done < total).length || '';
     },
     render,
-    tick() {
-      if (revealed && Date.now() - lastAct > IDLE && !document.querySelector('dialog[open]')) { revealed = false; CD.refresh(); }
-    },
-    leave(changed) { if (changed) revealed = false; },
   });
 })(window.CD = window.CD || {});

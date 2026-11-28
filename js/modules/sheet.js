@@ -9,6 +9,7 @@
   const h = CD.h;
   const D = CD.date;
   const store = CD.store;
+  const privacy = CD.ui.privacy;
 
   const STATUS = [['absent', '결석'], ['late', '지각'], ['early', '조퇴'], ['partial', '결과']];
   const REASON = { sick: '질병', unexcused: '미인정', other: '기타', approved: '출석인정' };
@@ -17,10 +18,6 @@
   const PARTS = [['att', '출결'], ['grades', '평가'], ['checks', '과제와 체크'], ['notes', '관찰 기록'], ['memo', '메모']];
   const PERIODS = [['all', '이번 학년도'], ['s1', '1학기'], ['s2', '2학기']];
 
-  let revealed = false;
-  let lastAct = 0;
-  const IDLE = 5 * 60 * 1000;
-  ['pointerdown', 'keydown'].forEach((t) => document.addEventListener(t, () => { lastAct = Date.now(); }, true));
   let period = 'all';
   const parts = new Set(['att', 'grades', 'checks', 'notes']); // 메모는 고를 때만 넣는다
 
@@ -184,20 +181,11 @@
     window.print();
   }
 
-  /* ---------- 가리개 ---------- */
-  function curtain(root) {
-    root.append(CD.ui.page('학생 한 장', [],
-      h('div', { class: 'curtain' },
-        h('p', { class: 'empty-title', text: '학생 개인 기록이라 가려 두었어요' }),
-        h('p', { class: 'help', text: '교실 TV에 그대로 뜨지 않게 들어올 때마다 한 번 더 눌러야 보여요. 5분 동안 아무것도 누르지 않으면 다시 가려져요. 학생들이 화면을 보지 않을 때 열어 주세요.' }),
-        CD.ui.btn('기록 보기', () => { revealed = true; lastAct = Date.now(); if (document.body.classList.contains('big')) CD.setBig(false); else CD.refresh(); }, 'primary big'))));
-  }
-
   function render(root, ctx) {
     // 관찰 기록·평가에서 가리개를 걷고 바로 넘어왔으면 다시 묻지 않는다
-    if (!revealed && CD.sheetPass && Date.now() - CD.sheetPass < 3000) { revealed = true; lastAct = Date.now(); }
+    if (CD.sheetPass && Date.now() - CD.sheetPass < 3000 && !document.body.classList.contains('big')) privacy.open('sheet');
     CD.sheetPass = 0;
-    if (!revealed) { curtain(root); return; }
+    if (!privacy.isOpen('sheet')) { privacy.curtain(root, 'sheet', '학생 한 장'); return; }
     const s = store.state;
     const kids = s.students.slice().sort(byNo);
     const here = kids.filter((k) => !k.left);
@@ -227,7 +215,7 @@
     root.append(CD.ui.page('학생 한 장', [
       CD.ui.btn('인쇄', () => printSheets([k]), 'primary'),
       CD.ui.btn('반 전체 인쇄', () => printSheets(here)),
-      CD.ui.btn('가리기', () => { revealed = false; CD.refresh(); }, 'quiet'),
+      privacy.hideButton(),
     ],
     h('div', { class: 'tool-row' }, nav, periodSeg),
     h('div', { class: 'tool-row sheet-tools' }, h('span', { class: 'field-label', text: '넣을 것' }), partChecks),
@@ -243,9 +231,5 @@
     always: true,
     hidden: true,
     render,
-    tick() {
-      if (revealed && Date.now() - lastAct > IDLE && !document.querySelector('dialog[open]')) { revealed = false; CD.refresh(); }
-    },
-    leave(changed) { if (changed) revealed = false; },
   });
 })(window.CD = window.CD || {});

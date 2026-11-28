@@ -68,7 +68,7 @@
   CD.nowInfo = nowInfo;
 
   /** 아직 확인할 것: 체크 기능에서 덜 끝난 것을 모은다 */
-  function todos(s) {
+  function todos(s, today, noClass) {
     const out = [];
     const kids = store.students();
     const total = kids.length;
@@ -78,6 +78,7 @@
     const listItems = (key, kind, route, word) => {
       if (!store.isOn(key)) return;
       s[key]
+        .filter((it) => !it.archived)
         .map((it) => ({ it, done: count(it.done) }))
         .filter((x) => x.done < total)
         .sort((a, b) => (a.it.due || '9999') .localeCompare(b.it.due || '9999'))
@@ -86,14 +87,14 @@
     // 미처 못 한 사람을 부르는 말은 각 체크 화면과 같게
     listItems('forms', '안내장', 'forms', '안 낸 사람');
     listItems('homework', '과제', 'homework', '못 낸 사람');
-    if (store.isOn('reading')) {
-      const log = s.reading.log[D.iso()] || {};
-      const away = CD.absentIds ? CD.absentIds() : new Set();
+    if (!noClass && store.isOn('reading')) {
+      const log = s.reading.log[today] || {};
+      const away = CD.absentIds ? CD.absentIds(today) : new Set();
       const here = kids.filter((k) => !away.has(k.id));
       if (here.length) out.push({ title: '아침독서', when: '오늘', done: here.filter((k) => log[k.id]).length, total: here.length, miss: here.filter((k) => !log[k.id]).map((k) => k.name), word: '안 읽은 사람', href: '#/reading' });
     }
-    if (store.isOn('roles') && s.roles.list.length) {
-      const log = s.roles.log[D.iso()] || {};
+    if (!noClass && store.isOn('roles') && s.roles.list.length) {
+      const log = s.roles.log[today] || {};
       const done = s.roles.list.filter((r) => log[r.id]).length;
       const miss = s.roles.list.filter((r) => !log[r.id]).map((r) => r.name);
       out.push({ title: '1인1역', when: '오늘', done, total: s.roles.list.length, miss, word: '남은 역할', href: '#/roles', unit: '개' });
@@ -112,10 +113,9 @@
   /** 칠판 귀퉁이에 적던 재적·출석·결석. 사유는 TV에 띄우지 않는다 */
   function attCorner(today) {
     if (!store.isOn('attendance') || !CD.attendanceSummary || !store.students().length) return null;
-    if (['토', '일'].includes(D.weekday(today))) return null;
     const sum = CD.attendanceSummary(today);
     if (!sum.taken) return h('a', { class: 'att-corner is-todo', href: '#/attendance', text: '출결 확인 전' });
-    const n = (k) => (sum.by[k] || []).length;
+    const n = (k) => sum.by[k];
     const parts = ['재적 ' + sum.total, '출석 ' + sum.present, '결석 ' + n('absent')];
     [['late', '지각'], ['early', '조퇴'], ['partial', '결과']].forEach(([k, l]) => { if (n(k)) parts.push(l + ' ' + n(k)); });
     return h('a', { class: 'att-corner num', href: '#/attendance', aria: { label: '오늘 출결: ' + parts.join(', ') } }, parts.map((p) => h('span', { text: p })));
@@ -138,7 +138,7 @@
     const top = h('header', { class: 'today-top' },
       h('div', null, h('h1', { class: 'today-date', text: D.longDate(today) }), store.isOn('timetable') ? refs.now : null),
       motto,
-      h('div', { class: 'today-side' }, refs.clock, attCorner(today)));
+      h('div', { class: 'today-side' }, refs.clock, info.off ? null : attCorner(today)));
 
     const left = h('div');
     const right = h('div');
@@ -215,7 +215,7 @@
     }
 
     // 아직 확인할 것
-    const list = todos(s);
+    const list = todos(s, today, info.off);
     if (list.length || store.students().length === 0) {
       const sec = h('section', { class: 'section' }, h('div', { class: 'section-head' }, h('h2', { text: '아직 확인할 것' })));
       if (!store.students().length) {
@@ -229,7 +229,7 @@
               h('span', { class: 't' }, t.title, t.kind ? h('span', { class: 'scope', text: t.kind }) : null),
               t.done < t.total ? h('span', { class: 'who', text: missText(t) }) : null),
             t.done >= t.total ? CD.ui.doneStamp('다 함') : CD.ui.count(t.done, t.total))))));
-        if (more > 0) sec.append(h('p', { class: 'help small', style: { 'padding-top': '0.5rem' }, text: '그 밖에 ' + more + '개가 더 남았어요. 목차의 숫자를 눌러 확인해요.' }));
+        if (more > 0) sec.append(h('p', { class: 'help small teacher-only', style: { 'padding-top': '0.5rem' }, text: '그 밖에 ' + more + '개가 더 남았어요. 목차의 숫자를 눌러 확인해요.' }));
       }
       right.append(sec);
     }

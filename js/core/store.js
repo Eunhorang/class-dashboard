@@ -7,6 +7,8 @@
   'use strict';
 
   const KEY = 'class-dashboard/v1';
+  const BEFORE_KEY = 'class-dashboard/before-restore';
+  const UNREADABLE_PREFIX = KEY + '-unreadable-';
   const WHEEL_KEY = 'bingle-wheel/v1';
   const D = CD.date;
 
@@ -28,7 +30,7 @@
     DAYS.forEach((d) => { grid[d] = DEFAULT_PERIODS.map(() => ''); });
     return {
       v: 1,
-      meta: { createdAt: t, updatedAt: t, lastBackupAt: 0, sample: false },
+      meta: { createdAt: t, updatedAt: t, lastBackupAt: 0, sample: false, edited: false, replaceId: '' },
       profile: { title: '우리 반', year: new Date().getFullYear() + '학년도', motto: '' },
       features: {},
       students: [],
@@ -173,14 +175,20 @@
     return o;
   }
   function checkItems(list) {
-    return arr(list).map((x) => ({ id: idOr(x && x.id), title: str(x && x.title, 80), due: isoOr(x && x.due), createdAt: Number(x && x.createdAt) || Date.now(), done: doneMap(x && x.done) })).filter((x) => x.title);
+    return arr(list).map((x) => ({ id: idOr(x && x.id), title: str(x && x.title, 80), due: isoOr(x && x.due), createdAt: Number(x && x.createdAt) || Date.now(), done: doneMap(x && x.done), archived: !!x && x.archived === true })).filter((x) => x.title);
   }
 
   function normalize(raw) {
     if (!raw || typeof raw !== 'object' || raw.v !== 1) return null;
     const s = blank();
     const m = obj(raw.meta);
-    s.meta = { createdAt: Number(m.createdAt) || Date.now(), updatedAt: Number(m.updatedAt) || Date.now(), lastBackupAt: Number(m.lastBackupAt) || 0, sample: !!m.sample };
+    const createdAt = Number(m.createdAt) || Date.now();
+    const updatedAt = Number(m.updatedAt) || createdAt;
+    s.meta = {
+      createdAt, updatedAt, lastBackupAt: Number(m.lastBackupAt) || 0, sample: !!m.sample,
+      edited: m.edited === true || (m.edited == null && updatedAt > createdAt), // 예전 자료에도 수정한 때가 남아 있다
+      replaceId: str(m.replaceId, 40),
+    };
     const p = obj(raw.profile);
     s.profile = { title: str(p.title, 40) || '우리 반', year: str(p.year, 20), motto: str(p.motto, 60) };
     for (const [k, v] of Object.entries(obj(raw.features))) s.features[k] = v !== false;
@@ -252,7 +260,9 @@
       }
       if (Object.keys(one).length) s.attendance.log[day] = one;
     }
-    for (const [day, t] of Object.entries(obj(att.taken))) if (isoOr(day) && t) s.attendance.taken[day] = Number(t) || 1;
+    for (const [day, t] of Object.entries(obj(att.taken))) {
+      if (isoOr(day) && (t === false || t)) s.attendance.taken[day] = t === false ? false : Number(t) || 1;
+    }
     const CATS = ['life', 'study', 'friend', 'praise', 'talk', 'etc'];
     s.notes = arr(raw.notes).map((x) => ({
       id: idOr(x && x.id), date: isoOr(x && x.date) || D.iso(), sids: arr(x && x.sids).filter((v) => typeof v === 'string').slice(0, 60),
@@ -300,46 +310,108 @@
   /* ---------- 읽고 쓰기 ---------- */
   let state = null;
   let timer = 0;
+  let dirty = false;
   let canSave = true;
-  let onError = null;
+  let recovery = null;
+  let pendingExternal = null;
   const listeners = new Set();
+
+  function emit(why, next) { listeners.forEach((fn) => fn(state, why, next)); }
+
+  function unreadableCopies() {
+    let keys = [];
+    try { keys = Object.keys(localStorage).filter((key) => key.startsWith(UNREADABLE_PREFIX)); } catch (e) { /* 접근할 수 없음 */ }
+    if (recovery && !keys.includes(recovery.key)) keys.push(recovery.key);
+    return keys.map((key) => ({ key, at: Number(key.slice(UNREADABLE_PREFIX.length)) || 0 })).sort((a, b) => b.at - a.at);
+  }
+  function unreadableText(key) {
+    if (!key.startsWith(UNREADABLE_PREFIX)) return null;
+    if (recovery && recovery.key === key) return recovery.raw;
+    try { return localStorage.getItem(key); } catch (e) { return null; }
+  }
+  function preserveUnreadable() {
+    if (recovery && localStorage.getItem(recovery.key) !== recovery.raw) {
+      localStorage.setItem(recovery.key, recovery.raw);
+    }
+  }
+  function removeUnreadable(key) {
+    if (!key.startsWith(UNREADABLE_PREFIX)) return false;
+    try {
+      if (recovery && recovery.key === key) {
+        if (localStorage.getItem(KEY) === recovery.raw) localStorage.removeItem(KEY);
+        recovery = null;
+      }
+      localStorage.removeItem(key);
+    } catch (e) { return false; }
+    writeNow();
+    emit('storage-status');
+    return true;
+  }
 
   function load() {
     let raw = null;
     try { raw = localStorage.getItem(KEY); } catch (e) { canSave = false; }
-    if (raw) {
+    if (raw !== null) {
       try { state = normalize(JSON.parse(raw)); } catch (e) { state = null; }
-      if (!state) { try { localStorage.setItem(KEY + '-unreadable-' + Date.now(), raw); } catch (e) { /* 공간 부족 */ } }
+      if (!state) {
+        const copies = unreadableCopies();
+        const existing = copies.find(({ key }) => unreadableText(key) === raw);
+        let at = Date.now();
+        while (copies.some((copy) => copy.at === at)) at++;
+        recovery = { key: existing ? existing.key : UNREADABLE_PREFIX + at, raw };
+        try { preserveUnreadable(); } catch (e) { canSave = false; }
+      }
     }
-    if (!state) state = sample();
+    if (!state) { state = sample(); dirty = true; }
     return state;
   }
   function writeNow() {
     clearTimeout(timer);
     timer = 0;
-    if (!state) return;
+    if (!dirty || !state || pendingExternal) return;
+    const wasSaving = canSave;
     try {
+      preserveUnreadable();
       localStorage.setItem(KEY, JSON.stringify(state));
       canSave = true;
+      dirty = false;
     } catch (e) {
-      if (canSave && onError) onError(e);
       canSave = false;
     }
+    if (canSave !== wasSaving) emit('storage-status');
   }
   /** 바꾼 뒤 부른다: 저장을 예약하고 화면에 알린다. */
   function save() {
     state.meta.updatedAt = Date.now();
+    state.meta.edited = true;
+    dirty = true;
     clearTimeout(timer);
     timer = setTimeout(writeNow, 200);
-    listeners.forEach((fn) => fn(state));
+    emit('edit');
   }
   window.addEventListener('pagehide', writeNow);
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') writeNow(); });
+
+  function acceptExternal(next) {
+    clearTimeout(timer);
+    timer = 0;
+    pendingExternal = null;
+    dirty = false;
+    state = next;
+    emit('external');
+  }
+  function applyPendingExternal() {
+    if (pendingExternal && !document.querySelector('dialog[open]')) acceptExternal(pendingExternal);
+  }
   window.addEventListener('storage', (e) => {
     if (e.key !== KEY || !e.newValue) return;
     try {
       const next = normalize(JSON.parse(e.newValue));
-      if (next) { state = next; listeners.forEach((fn) => fn(state, 'external')); }
+      if (!next) return;
+      if (document.querySelector('dialog[open]')) {
+        pendingExternal = next;
+        emit('external-pending', next);
+      } else acceptExternal(next);
     } catch (err) { /* 무시 */ }
   });
 
@@ -351,7 +423,12 @@
     const t = (state.profile.title || '학급').replace(/[\\/:*?"<>|\s]+/g, '-');
     return '학급대시보드-' + t + '-' + D.iso() + '.json';
   }
-  function markBackedUp() { state.meta.lastBackupAt = Date.now(); writeNow(); }
+  function markBackedUp() {
+    if (pendingExternal) return;
+    state.meta.lastBackupAt = Date.now();
+    dirty = true;
+    writeNow();
+  }
   /** 백업 파일 글을 읽어 자료로 바꾼다. 맞지 않으면 null. */
   function parseBackup(text) {
     try {
@@ -360,11 +437,45 @@
     } catch (e) { /* 아래로 */ }
     return null;
   }
-  function replace(next) {
-    state = next;
-    state.meta.sample = false;
-    writeNow();
-    listeners.forEach((fn) => fn(state, 'replace'));
+  function previous() {
+    try {
+      const copy = JSON.parse(localStorage.getItem(BEFORE_KEY));
+      return copy && copy.data && copy.data.v === 1 ? copy : null;
+    } catch (e) { return null; }
+  }
+  function replace(next, reason = 'restore') {
+    if (pendingExternal) return false;
+    const replacement = { ...next, meta: { ...next.meta, sample: reason === 'undo' && next.meta.sample, replaceId: CD.uid() } };
+    let oldCopy;
+    let savedCopy = false;
+    try {
+      preserveUnreadable();
+      oldCopy = localStorage.getItem(BEFORE_KEY);
+      localStorage.setItem(BEFORE_KEY, JSON.stringify({ at: Date.now(), reason, data: state }));
+      savedCopy = true;
+      localStorage.setItem(KEY, JSON.stringify(replacement));
+    } catch (e) {
+      // 본 자료를 바꾸지 못했다면 이전 되돌리기 사본을 유지한다
+      if (savedCopy) {
+        try {
+          if (oldCopy === null) localStorage.removeItem(BEFORE_KEY);
+          else localStorage.setItem(BEFORE_KEY, oldCopy);
+        } catch (err) { /* 이번에 남긴 사본은 그대로 둔다 */ }
+      }
+      return false;
+    }
+    clearTimeout(timer);
+    timer = 0;
+    dirty = false;
+    canSave = true;
+    state = replacement;
+    emit('replace');
+    return true;
+  }
+  function restorePrevious() {
+    const copy = previous();
+    const next = copy && normalize(copy.data);
+    return !!next && replace(next, 'undo');
   }
 
   /* ---------- 새 학년도 ---------- */
@@ -389,14 +500,14 @@
     next.quiet = CD.clone(prev.quiet);
     next.seats = Object.assign(next.seats, { rows: prev.seats.rows, cols: prev.seats.cols, pair: prev.seats.pair, view: prev.seats.view });
     next.meta.lastBackupAt = prev.meta.lastBackupAt;
-    replace(next);
+    return replace(next, 'new-year');
   }
 
   /** 예시 자료를 지우고 빈 대시보드로 (이름·급훈은 비운다) */
   function clearSample() {
     const next = blank();
     next.features = CD.clone(state.features);
-    replace(next);
+    return replace(next, 'sample');
   }
 
   /* ---------- 빙글빙글 돌림판 목록 불러오기 (같은 주소라 읽을 수 있다) ---------- */
@@ -424,16 +535,24 @@
     KEY,
     DEFAULT_PERIODS,
     get state() { return state; },
+    get canSave() { return canSave; },
+    get recoveredUnreadable() { return !!recovery; },
+    get hasPendingExternal() { return !!pendingExternal; },
     load,
     save,
     writeNow,
     onChange(fn) { listeners.add(fn); return () => listeners.delete(fn); },
-    onError(fn) { onError = fn; },
+    applyPendingExternal,
+    unreadableCopies,
+    unreadableText,
+    removeUnreadable,
     exportText,
     backupName,
     markBackedUp,
     parseBackup,
     replace,
+    previous,
+    restorePrevious,
     startNewYear,
     clearSample,
     wheelLists,

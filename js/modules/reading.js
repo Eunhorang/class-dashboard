@@ -36,8 +36,10 @@
     const s = store.state;
     const date = /^\d{4}-\d{2}-\d{2}$/.test(ctx.params[0] || '') ? ctx.params[0] : D.iso();
     const all = store.students();
-    const away = CD.absentIds ? all.filter((k) => CD.absentIds(date).has(k.id)) : [];
-    const students = all.filter((k) => !away.includes(k));
+    const absent = CD.absentIds ? CD.absentIds(date) : new Set();
+    const away = all.filter((k) => absent.has(k.id));
+    const students = all.filter((k) => !absent.has(k.id));
+    const big = document.body.classList.contains('big');
     if (!all.length) {
       root.append(CD.ui.page('아침독서', [], CD.ui.empty('학생 명단이 비어 있어요', '명단을 넣어야 도장을 찍을 수 있어요.', CD.ui.btn('학생 명단 넣기', () => CD.go('students'), 'primary'))));
       return;
@@ -50,7 +52,8 @@
       const n = students.filter((k) => l[k.id]).length;
       countEl.replaceChildren(n >= students.length ? CD.ui.doneStamp('다 함') : CD.ui.count(n, students.length));
       const miss = students.filter((k) => !l[k.id]).map((k) => k.name);
-      const awayNote = away.length ? h('span', { class: 'muted', text: (students.length ? ' · ' : '') + '결석으로 뺀 사람: ' + away.map((k) => k.name).join(', ') }) : null;
+      const awayText = big ? '결석으로 뺀 사람 ' + away.length + '명' : '결석으로 뺀 사람: ' + away.map((k) => k.name).join(', ');
+      const awayNote = away.length ? h('span', { class: 'muted', text: (students.length ? ' · ' : '') + awayText }) : null;
       if (!students.length) { countEl.replaceChildren(); missEl.replaceChildren(awayNote); return; }
       missEl.replaceChildren(...(miss.length ? [h('b', { text: '아직 안 읽은 사람 ' + miss.length + '명: ' }), miss.join(', ')] : ['모두 읽었어요.']), ...(awayNote ? [awayNote] : []));
     };
@@ -74,8 +77,10 @@
     const { counts, days } = monthCounts(s, date);
     const month = Number(date.slice(5, 7));
     const best = students.map((k) => ({ k, n: counts[k.id] || 0 })).sort((a, b) => b.n - a.n);
+    const most = best.length ? best[0].n : 0;
+    const leaders = most ? ' 가장 많이 읽은 사람: ' + best.filter((x) => x.n === most).map((x) => x.k.name).slice(0, 5).join(', ') + ' (' + most + '일)' : '';
     const monthLine = days
-      ? month + '월에 아침독서를 기록한 날은 ' + days + '일이에요. 가장 많이 읽은 사람: ' + best.filter((x) => x.n && x.n === best[0].n).map((x) => x.k.name).slice(0, 5).join(', ') + ' (' + best[0].n + '일)'
+      ? month + '월에 아침독서를 기록한 날은 ' + days + '일이에요.' + leaders
       : month + '월 기록이 아직 없어요.';
 
     root.append(CD.ui.page('아침독서', [CD.ui.btn('모두 찍기', () => {
@@ -84,7 +89,12 @@
       students.forEach((k) => { if (!l[k.id]) l[k.id] = Date.now(); });
       store.save();
       CD.refresh();
-      CD.ui.toast('모두 도장을 찍었어요.', { action: '되돌리기', fn: () => { s.reading.log[date] = before; store.save(); CD.refresh(); } });
+      CD.ui.toast('모두 도장을 찍었어요.', { action: '되돌리기', fn: () => {
+        if (Object.keys(before).length) s.reading.log[date] = before;
+        else delete s.reading.log[date];
+        store.save();
+        CD.refresh();
+      } });
     }, 'quiet')],
     h('div', { class: 'board-head' }, dayNav(date, 'reading'), countEl),
     missEl,

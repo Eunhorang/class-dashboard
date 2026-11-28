@@ -53,24 +53,48 @@
     dlg.addEventListener('click', (e) => { if (e.target === dlg) dlg.close('cancel'); });
   }
 
-  /** 확인 창: await CD.confirm({ title, body, ok, cancel, danger }) */
+  /** 확인 창. beforeOk가 있으면 확인 전에 누를 단추를 함께 보여 준다. */
   function confirm(o) {
     const dlg = document.getElementById('confirmDlg');
+    if (dlg.open) return Promise.resolve(false);
     dlg.querySelector('h2').textContent = o.title || '확인';
-    const body = dlg.querySelector('.dlg-body p');
+    const body = dlg.querySelector('.lead-text');
     body.textContent = o.body || '';
     const okBtn = dlg.querySelector('[data-ok]');
     const cancelBtn = dlg.querySelector('[data-cancel]');
     okBtn.textContent = o.ok || '확인';
     cancelBtn.textContent = o.cancel || '취소';
     okBtn.classList.toggle('danger', !!o.danger);
+    okBtn.disabled = !!(o.beforeOk && o.beforeOk.required);
+    const beforeBtn = o.beforeOk && btn(o.beforeOk.label, () => {
+      if (o.beforeOk.run() !== false && !dlg.hasAttribute('data-stale')) okBtn.disabled = false;
+    }, 'quiet', { data: { formWrite: '' } });
+    if (beforeBtn) cancelBtn.before(beforeBtn);
+    dlg.returnValue = 'cancel';
     return new Promise((resolve) => {
-      const done = (v) => { dlg.close(); resolve(v); };
-      okBtn.onclick = () => done(true);
-      cancelBtn.onclick = () => done(false);
-      dlg.oncancel = (e) => { e.preventDefault(); done(false); };
+      dlg.addEventListener('close', () => {
+        if (beforeBtn) beforeBtn.remove();
+        dlg.querySelector('[data-external-warning]')?.remove();
+        dlg.removeAttribute('data-stale');
+        resolve(dlg.returnValue === 'ok');
+      }, { once: true });
+      okBtn.onclick = () => dlg.close('ok');
+      cancelBtn.onclick = () => dlg.close('cancel');
       dlg.showModal();
       cancelBtn.focus();
+    });
+  }
+
+  function warnExternalChange() {
+    document.querySelectorAll('dialog[open]:not([data-stale])').forEach((dlg) => {
+      dlg.setAttribute('data-stale', '');
+      dlg.querySelectorAll('[data-ok], button[type="submit"], [data-form-write]').forEach((b) => { b.disabled = true; });
+      dlg.querySelector('.dlg-body').prepend(h('p', {
+        class: 'help', role: 'alert', data: { externalWarning: '' },
+        text: dlg.id === 'formDlg'
+          ? '다른 탭에서 자료가 바뀌었어요. 적던 내용을 복사해 두고 창을 닫아 주세요. 다시 열면 바뀐 자료를 볼 수 있어요.'
+          : '다른 탭에서 자료가 바뀌었어요. 창을 닫고 바뀐 자료를 확인해 주세요.',
+      }));
     });
   }
 
@@ -82,12 +106,15 @@
   function form(o) {
     const dlg = document.getElementById('formDlg');
     const body = dlg.querySelector('.dlg-body');
+    dlg.removeAttribute('data-stale');
     dlg.querySelector('h2').textContent = o.title || '';
     body.replaceChildren();
     const f = h('form', { class: 'form', novalidate: true });
     const controls = {};
     (o.fields || []).forEach((fd, i) => {
       const id = 'f-' + fd.name + '-' + i;
+      const group = fd.type === 'checks' || fd.type === 'seg';
+      const labelId = id + '-label';
       let input;
       if (fd.type === 'textarea' || fd.type === 'lines') {
         input = h('textarea', { id, name: fd.name, rows: fd.rows || 5, placeholder: fd.placeholder || '' });
@@ -98,12 +125,12 @@
       } else if (fd.type === 'checks') {
         // 여러 개 고르기: 학생 배정 같은 곳에 쓴다
         const picked = new Set((fd.value || []).map(String));
-        input = h('div', { class: 'check-grid' + (fd.wideItems ? ' is-wide' : ''), role: 'group', aria: { label: fd.label } },
+        input = h('div', { class: 'check-grid' + (fd.wideItems ? ' is-wide' : ''), role: 'group', aria: { labelledby: labelId } },
           (fd.options || []).map((op) => h('label', { class: 'check-item' },
             h('input', { type: 'checkbox', name: fd.name, value: op.value, checked: picked.has(String(op.value)) }),
             h('span', { text: op.label }))));
       } else if (fd.type === 'seg') {
-        input = h('div', { class: 'seg', role: 'radiogroup', aria: { label: fd.label } },
+        input = h('div', { class: 'seg', role: 'radiogroup', aria: { labelledby: labelId } },
           (fd.options || []).map((op) => h('label', null,
             h('input', { type: 'radio', name: fd.name, value: op.value, checked: String(fd.value) === String(op.value) }),
             h('span', { text: op.label }))));
@@ -119,11 +146,11 @@
         }
       }
       controls[fd.name] = { fd, input };
-      const lab = fd.type === 'seg' ? h('span', { class: 'field-label', text: fd.label }) : h('label', { for: id, text: fd.label });
+      const lab = group ? h('span', { id: labelId, class: 'field-label', text: fd.label }) : h('label', { for: id, text: fd.label });
       f.append(h('div', { class: 'field' + (fd.wide ? ' wide' : '') }, lab, input, fd.hint ? h('p', { class: 'help small', text: fd.hint }) : null));
     });
     const err = h('p', { class: 'form-error', role: 'alert', hidden: true });
-    const extras = (o.extra || []).map((x) => h('button', { type: 'button', class: 'btn' + (x.danger ? ' danger' : ''), text: x.label, on: { click: () => { dlg.close(); x.fn(); } } }));
+    const extras = (o.extra || []).map((x) => h('button', { type: 'button', class: 'btn' + (x.danger ? ' danger' : ''), text: x.label, data: { formWrite: '' }, on: { click: () => { dlg.close(); x.fn(); } } }));
     const actions = h('div', { class: 'row-btns end' },
       extras.length ? h('span', { class: 'push-left' }, extras) : null,
       h('button', { type: 'button', class: 'btn', text: '취소', on: { click: () => dlg.close() } }),
@@ -131,6 +158,7 @@
     f.append(err, actions);
     f.addEventListener('submit', (e) => {
       e.preventDefault();
+      if (dlg.hasAttribute('data-stale')) return;
       const values = {};
       for (const [name, { fd, input }] of Object.entries(controls)) {
         let v;
@@ -140,8 +168,8 @@
         else v = input.value;
         if (fd.type === 'lines') v = v.split(/\r?\n/).map((t) => t.trim()).filter(Boolean);
         else if (fd.type === 'number') v = v === '' ? '' : Number(v);
-        else if (typeof v === 'string') v = v.trim();
-        if (fd.required && (v === '' || (Array.isArray(v) && !v.length))) {
+        else if (typeof v === 'string' && fd.trim !== false) v = v.trim();
+        if (fd.required && ((typeof v === 'string' && !v.trim()) || (Array.isArray(v) && !v.length))) {
           err.textContent = fd.label + ' 칸을 채워 주세요.';
           err.hidden = false;
           (input.focus ? input : f).focus();
@@ -158,6 +186,41 @@
     const first = f.querySelector('input:not([type="radio"]), textarea, select');
     if (first) { first.focus(); if (first.select && first.type !== 'date' && first.type !== 'time') first.select(); }
   }
+
+  /* ---------- 개인정보 가리개 ---------- */
+  const IDLE = 5 * 60 * 1000;
+  let privateView = '';
+  let lastActivity = 0;
+  ['pointerdown', 'keydown'].forEach((type) => document.addEventListener(type, () => {
+    if (privateView) lastActivity = Date.now();
+  }, true));
+
+  const privacy = {
+    isOpen(id) { return privateView === id && !document.body.classList.contains('big'); },
+    open(id) { privateView = id; lastActivity = Date.now(); },
+    close() {
+      const wasOpen = !!privateView;
+      privateView = '';
+      return wasOpen;
+    },
+    tick() {
+      if (privateView && Date.now() - lastActivity >= IDLE && !document.querySelector('dialog[open]')) {
+        privacy.close();
+        CD.refresh();
+      }
+    },
+    curtain(root, id, title, heading = '학생 개인 기록이라 가려 두었어요', action = '기록 보기') {
+      root.append(page(title, [], h('div', { class: 'curtain' },
+        h('p', { class: 'empty-title', text: heading }),
+        h('p', { class: 'help', text: '교실 TV에 그대로 뜨지 않게 들어올 때마다 한 번 더 눌러야 보여요. 5분 동안 아무것도 누르지 않으면 다시 가려져요. 학생들이 화면을 보지 않을 때 열어 주세요.' }),
+        btn(action, () => {
+          if (document.body.classList.contains('big')) CD.setBig(false);
+          privacy.open(id);
+          CD.refresh();
+        }, 'primary big'))));
+    },
+    hideButton() { return btn('가리기', () => { privacy.close(); CD.refresh(); }, 'quiet'); },
+  };
 
   /* ---------- 도장 체크판 ----------
    * 학생 이름 칸을 누르면 빨간 도장이 찍히고 다시 누르면 지워진다. 모든 체크 화면이 같은 손동작을 쓴다.
@@ -212,5 +275,5 @@
     return h('div', { class: 'empty' }, h('p', { class: 'empty-title', text: title }), text ? h('p', { text }) : null, action || null);
   }
 
-  CD.ui = { toast, initToast, announce, confirm, form, board, count, doneStamp, page, btn, empty, closeOnBackdrop };
+  CD.ui = { toast, initToast, announce, confirm, form, warnExternalChange, privacy, board, count, doneStamp, page, btn, empty, closeOnBackdrop };
 })(window.CD = window.CD || {});

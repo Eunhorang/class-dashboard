@@ -20,6 +20,8 @@
 
   // 목차 묶음: 같은 묶음끼리 붙이고 묶음 사이에 틈을 둔다
   const GROUPS = ['day', 'check', 'manage', 'play'];
+  const DAILY_BADGES = new Set(['attendance', 'reading', 'roles']);
+  const mobile = matchMedia('(max-width: 860px)');
 
   let current = null;
   let els = {};
@@ -39,6 +41,8 @@
   /* ---------- 목차 ---------- */
   function renderNav() {
     const s = store.state;
+    const focusedId = els.nav.contains(document.activeElement) ? document.activeElement.dataset.id : '';
+    const noClass = CD.dayPlan(s.timetable, CD.date.iso()).off;
     els.title.textContent = s.profile.title || '우리 반';
     els.topTitle.textContent = s.profile.title || '우리 반';
     els.year.textContent = [s.profile.year, '학급 대시보드'].filter(Boolean).join(' · ');
@@ -48,7 +52,7 @@
     for (const m of list) {
       if (lastGroup && m.group !== lastGroup) frag.append(h('li', { class: 'nav-gap', aria: { hidden: 'true' } }));
       lastGroup = m.group;
-      const badge = m.badge ? m.badge(s) : '';
+      const badge = m.badge && !(noClass && DAILY_BADGES.has(m.id)) ? m.badge(s) : '';
       const a = h('a', { href: '#/' + m.id, class: 'nav-link', data: { id: m.id } },
         h('span', { class: 'nav-label', text: m.title }),
         badge ? h('span', { class: 'nav-badge num', text: String(badge) }) : null);
@@ -56,8 +60,26 @@
       frag.append(h('li', null, a));
     }
     els.nav.replaceChildren(frag);
+    if (focusedId) els.nav.querySelector('[data-id="' + focusedId + '"]')?.focus({ preventScroll: true });
     els.settingsLink.toggleAttribute('aria-current', !!(current && current.id === 'settings'));
     if (current && current.id === 'settings') els.settingsLink.setAttribute('aria-current', 'page');
+  }
+
+  function setNavOpen(open) {
+    const big = document.body.classList.contains('big');
+    const active = open && mobile.matches && !big;
+    const wasOpen = document.body.classList.contains('nav-open');
+    document.body.classList.toggle('nav-open', active);
+    els.menuBtn.setAttribute('aria-expanded', String(active));
+    els.menuBtn.setAttribute('aria-label', active ? '목차 닫기' : '목차 열기');
+    els.rail.inert = big || (mobile.matches && !active);
+    els.mainCol.inert = active;
+    els.topbar.inert = active;
+    if (active && !wasOpen) (els.rail.querySelector('[aria-current="page"]') || els.settingsLink).focus({ preventScroll: true });
+  }
+  function closeNav(focus) {
+    setNavOpen(false);
+    focus.focus({ preventScroll: true });
   }
 
   /* ---------- 본문 ---------- */
@@ -66,6 +88,8 @@
     let mod = CD.modules.get(id);
     if (!mod || !CD.modules.enabled(mod)) mod = CD.modules.get('home');
     const changed = current !== mod;
+    const focusMain = changed && (els.rail.contains(document.activeElement) || document.body.classList.contains('nav-open'));
+    if (changed) CD.ui.privacy.close();
     if (current && current.leave) current.leave(changed);
     current = mod;
     const root = h('div', { class: 'view view-' + mod.id });
@@ -77,29 +101,64 @@
     if (CD.backupFile) CD.backupFile.renderBar();
     if (changed) {
       els.main.scrollTop = 0;
-      document.body.classList.remove('nav-open');
-      const h1 = root.querySelector('h1');
-      if (h1 && document.activeElement && document.activeElement.closest('.rail')) { h1.tabIndex = -1; h1.focus({ preventScroll: true }); }
+      if (focusMain) closeNav(els.main);
     }
   }
   CD.refresh = render;
 
   /* ---------- 예시 자료 안내 ---------- */
   function renderSampleBar() {
-    const on = store.state.meta.sample;
-    els.sampleBar.hidden = !on;
+    const { sample, edited } = store.state.meta;
+    els.sampleBar.hidden = !sample;
+    els.sampleBar.querySelector('p').textContent = edited
+      ? '예시를 고치거나 새로 적은 내용이 들어 있어요.'
+      : '지금 보이는 학생과 일정은 둘러보기용 예시예요.';
+  }
+  async function clearSample() {
+    const edited = store.state.meta.edited;
+    const ok = await CD.ui.confirm({
+      title: '예시 자료 지우기',
+      body: edited
+        ? '예시뿐 아니라 지금까지 적은 것도 지워져요. 남겨 둘 내용이 있으면 먼저 백업 파일을 받아 두세요.'
+        : '예시로 넣어 둔 학생, 시간표, 체크, 운영비를 모두 지우고 빈 대시보드에서 시작해요. 학습 사이트와 게임 문제도 함께 지워져요.',
+      beforeOk: edited ? { label: '백업 파일 저장', run: CD.backupFile.download } : null,
+      ok: '지우고 시작하기', danger: true,
+    });
+    if (!ok) return;
+    if (!store.clearSample()) { CD.ui.toast('바로 전 자료를 남기고 바꾸지 못했어요. 이 브라우저의 저장 공간을 확인해 주세요.'); return; }
+    const cleared = store.state;
+    go('students');
+    CD.ui.toast('빈 대시보드예요. 먼저 학생 명단을 넣어 주세요.', {
+      action: '되돌리기', fn: () => {
+        if (store.state !== cleared || !store.restorePrevious()) { CD.ui.toast('바로 전 자료로 되돌리지 못했어요. 설정에서 확인해 주세요.'); return; }
+        go('home');
+        CD.ui.toast('예시를 지우기 전 자료로 돌아왔어요.');
+      },
+    });
   }
 
   /* ---------- 크게 보기 (교실 TV) ---------- */
   function setBig(on) {
+    if (on === document.body.classList.contains('big')) return;
+    const focused = document.activeElement;
+    const lock = on && CD.ui.privacy.close();
+    const attendance = current && current.id === 'attendance';
+    if (on) {
+      CD.sheetPass = 0;
+      if (lock || attendance) document.querySelectorAll('dialog[open]').forEach((dlg) => dlg.close('cancel'));
+    }
     document.body.classList.toggle('big', on);
     els.bigBtn.textContent = on ? '작게 보기' : '크게 보기';
     els.bigExit.hidden = !on;
+    setNavOpen(false);
+    // 이름이나 사유를 그리는 화면만 바꾼다. 게임과 돌림판은 이어서 진행한다.
+    if (lock || attendance || (current && current.id === 'reading')) render();
+    else CD.backupFile.renderBar();
+    if (on && (els.rail.contains(focused) || focused.matches('.page-actions .teacher-only'))) els.bigExit.focus({ preventScroll: true });
+    if (!on && focused === els.bigExit) (mobile.matches ? els.menuBtn : els.bigBtn).focus({ preventScroll: true });
     const root = document.documentElement;
     if (on && root.requestFullscreen && !document.fullscreenElement) root.requestFullscreen().catch(() => {});
     if (!on && document.fullscreenElement && document.exitFullscreen) document.exitFullscreen().catch(() => {});
-    // 단추 글자(크게 보기/작게 보기)와 크기에 맞춘 배치를 다시 그린다
-    requestAnimationFrame(() => render());
   }
 
   /* ---------- 시작 ---------- */
@@ -107,60 +166,81 @@
     store.load();
     CD.sound.setEnabledGetter(() => store.state.prefs.sound);
     CD.ui.initToast();
-    // 자동 백업 파일: 손잡이를 꺼내 허락 상태를 보고, 설정 화면이면 다시 그린다
-    if (CD.backupFile) {
-      CD.backupFile.onChange(() => { if (current && current.id === 'settings' && !document.querySelector('dialog[open]')) render(); });
-      CD.backupFile.init();
-    }
     els = {
       title: document.getElementById('railTitle'),
       topTitle: document.getElementById('topTitle'),
       year: document.getElementById('railYear'),
       nav: document.getElementById('navList'),
       main: document.getElementById('main'),
+      mainCol: document.querySelector('.main-col'),
+      topbar: document.querySelector('.topbar'),
+      rail: document.querySelector('.rail'),
+      menuBtn: document.getElementById('menuBtn'),
       settingsLink: document.getElementById('settingsLink'),
       bigBtn: document.getElementById('bigBtn'),
       bigExit: document.getElementById('bigExit'),
       sampleBar: document.getElementById('sampleBar'),
     };
-    ['confirmDlg', 'formDlg'].forEach((id) => CD.ui.closeOnBackdrop(document.getElementById(id)));
+    ['confirmDlg', 'formDlg'].forEach((id) => {
+      const dlg = document.getElementById(id);
+      CD.ui.closeOnBackdrop(dlg);
+      dlg.addEventListener('close', store.applyPendingExternal);
+    });
     document.querySelectorAll('dialog [data-close]').forEach((b) => b.addEventListener('click', () => b.closest('dialog').close()));
+    CD.backupFile.init();
 
     els.bigBtn.addEventListener('click', () => setBig(!document.body.classList.contains('big')));
     els.bigExit.addEventListener('click', () => setBig(false));
     document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement && document.body.classList.contains('big')) setBig(false); });
-    document.getElementById('menuBtn').addEventListener('click', () => {
-      const open = !document.body.classList.contains('nav-open');
-      document.body.classList.toggle('nav-open', open);
-      document.getElementById('menuBtn').setAttribute('aria-expanded', String(open));
+    els.rail.id = 'navDrawer';
+    els.menuBtn.setAttribute('aria-controls', els.rail.id);
+    els.menuBtn.addEventListener('click', () => {
+      if (document.body.classList.contains('nav-open')) closeNav(els.menuBtn);
+      else setNavOpen(true);
     });
-    document.getElementById('navScrim').addEventListener('click', () => document.body.classList.remove('nav-open'));
-    document.getElementById('clearSampleBtn').addEventListener('click', async () => {
-      const ok = await CD.ui.confirm({ title: '예시 자료 지우기', body: '예시로 넣어 둔 학생, 시간표, 체크, 운영비를 모두 지우고 빈 대시보드에서 시작해요. 학습 사이트와 게임 문제도 함께 지워져요.', ok: '지우고 시작하기', danger: true });
-      if (!ok) return;
-      store.clearSample();
-      go('students');
-      CD.ui.toast('빈 대시보드예요. 먼저 학생 명단을 넣어 주세요.');
+    document.getElementById('navScrim').addEventListener('click', () => closeNav(els.menuBtn));
+    els.rail.addEventListener('click', (e) => {
+      if (document.body.classList.contains('nav-open') && e.target.closest('a[href^="#/"]')) closeNav(els.main);
     });
+    mobile.addEventListener('change', () => {
+      const focusRail = els.rail.contains(document.activeElement);
+      setNavOpen(false);
+      if (focusRail && mobile.matches && !document.body.classList.contains('big')) els.menuBtn.focus({ preventScroll: true });
+    });
+    setNavOpen(false);
+    document.getElementById('clearSampleBtn').addEventListener('click', clearSample);
     document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && document.body.classList.contains('big') && !document.querySelector('dialog[open]')) setBig(false);
-      if (e.key === 'Escape' && document.body.classList.contains('nav-open')) document.body.classList.remove('nav-open');
+      if (document.querySelector('dialog[open]')) return;
+      if (e.key === 'Escape' && document.body.classList.contains('big')) setBig(false);
+      if (!document.body.classList.contains('nav-open')) return;
+      if (e.key === 'Escape') closeNav(els.menuBtn);
+      if (e.key === 'Tab') {
+        const links = els.rail.querySelectorAll('a[href], button:not([disabled])');
+        const first = links[0];
+        const last = links[links.length - 1];
+        if (document.activeElement === (e.shiftKey ? first : last)) {
+          e.preventDefault();
+          (e.shiftKey ? last : first).focus();
+        }
+      }
     });
 
-    store.onError(() => CD.ui.toast('이 브라우저에는 저장할 수 없어요. 설정에서 백업 파일로 저장해 두세요.'));
     store.onChange((s, why) => {
+      if (why === 'external-pending') CD.ui.warnExternalChange();
+      if (why === 'replace') CD.ui.privacy.close();
       if (why === 'external' || why === 'replace') render();
-      else renderNav();
+      if (why === 'edit') { renderNav(); renderSampleBar(); }
     });
 
     window.addEventListener('hashchange', render);
     render();
 
-    // 1분마다 시계와 지금 교시를 고친다
+    // 10초마다 시계와 지금 교시를 고친다
     let day = CD.date.iso();
     setInterval(() => {
       // 자정이 지나면 날짜가 바뀐 화면으로 다시 그린다
       if (CD.date.iso() !== day) { day = CD.date.iso(); render(); return; }
+      CD.ui.privacy.tick();
       if (current && current.tick) current.tick();
     }, 10000);
 

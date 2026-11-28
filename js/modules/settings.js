@@ -7,6 +7,9 @@
   const h = CD.h;
   const D = CD.date;
   const store = CD.store;
+  const B = CD.backupFile;
+  let updateBackupStatus = null;
+  B.onChange(() => { if (updateBackupStatus) updateBackupStatus(); });
 
   const FEATURE_INFO = {
     attendance: '날마다 결석·지각·조퇴·결과, 달별로 모아 보기',
@@ -52,8 +55,7 @@
 
   /** 자동 백업 파일 (크롬·엣지·웨일) */
   function autoBackup() {
-    const B = CD.backupFile;
-    const st = B ? B.status() : { supported: false };
+    const st = B.status();
     const box = h('div', { class: 'auto-backup' }, h('h3', { text: '자동 백업 파일' }));
     if (!st.supported) {
       box.append(h('p', { class: 'help small', text: '이 브라우저에서는 자동 백업 파일을 쓸 수 없어요. 크롬, 엣지, 웨일에서 열면 쓸 수 있어요. 그때까지는 아래 ‘백업 파일 저장’을 자주 눌러 주세요.' }));
@@ -61,7 +63,7 @@
     }
     if (st.active) {
       box.append(...[
-        h('p', { class: 'help' }, h('b', { text: '자동 백업 중이에요. ' }), '‘' + st.name + '’에 저장해요' + (st.lastAt ? ' · 마지막 저장 ' + when(st.lastAt) : '') + '.'),
+        h('p', { class: 'help' }, h('b', { text: st.failed ? '자동 백업에 실패했어요. ' : '자동 백업 중이에요. ' }), '‘' + st.name + '’' + (st.lastAt ? ' · 마지막 저장 ' + when(st.lastAt) : '') + '.'),
         st.failed ? h('p', { class: 'help small', text: '마지막에 파일에 쓰지 못했어요. 파일이 옮겨졌거나 지워졌다면 새 자동 백업 파일을 다시 정해 주세요.' }) : null,
         h('div', { class: 'row-btns' }, CD.ui.btn('지금 저장', () => B.saveNow()), CD.ui.btn('다른 파일로 바꾸기', () => B.create(), 'quiet'), CD.ui.btn('그만 쓰기', () => B.stop(), 'quiet')),
       ].filter(Boolean));
@@ -80,30 +82,87 @@
     return box;
   }
 
-  function saveBackup() {
-    CD.download(store.backupName(), store.exportText(), 'application/json');
-    store.markBackedUp();
-    CD.ui.toast('백업 파일을 저장했어요. USB나 클라우드에 옮겨 두면 다른 컴퓨터에서도 되살릴 수 있어요.');
-    CD.refresh();
+  function replaceFailed() {
+    CD.ui.toast('바로 전 자료를 남기고 바꾸지 못했어요. 이 브라우저의 저장 공간을 확인해 주세요.');
   }
 
-  function restore(file) {
+  async function restore(file) {
     if (!file) return;
     if (file.size > 10 * 1024 * 1024) { CD.ui.toast('파일이 너무 커요. 이 대시보드에서 저장한 백업 파일을 골라 주세요.'); return; }
-    file.text().then(async (text) => {
-      const next = store.parseBackup(text);
-      if (!next) { CD.ui.toast('학급 대시보드 백업 파일이 아니에요. 다른 파일을 골라 주세요.'); return; }
+    let text;
+    try { text = await file.text(); } catch (e) { CD.ui.toast('파일을 읽지 못했어요.'); return; }
+    const next = store.parseBackup(text);
+    if (!next) { CD.ui.toast('학급 대시보드 백업 파일이 아니에요. 다른 파일을 골라 주세요.'); return; }
+    const ok = await CD.ui.confirm({
+      title: '백업 파일로 되살리기',
+      body: '‘' + next.profile.title + '’ 백업(학생 ' + next.students.length + '명)으로 바꿀까요? 지금 자료는 설정에서 되돌릴 수 있어요. 자동 백업을 쓰고 있다면 기존 파일 연결은 끊겨요.',
+      ok: '되살리기', danger: true,
+    });
+    if (!ok) return;
+    if (!store.replace(next)) { replaceFailed(); return; }
+    CD.ui.toast('백업 파일로 되살렸어요.');
+    CD.go('home');
+  }
+
+  function previousBackup() {
+    const prev = store.previous();
+    if (!prev) return null;
+    const reasons = {
+      restore: '백업 파일을 불러오기 전', 'auto-restore': '자동 백업 파일을 불러오기 전',
+      sample: '예시를 지우기 전', 'new-year': '새 학년도를 시작하기 전', undo: '되돌리기 전',
+    };
+    const desc = reasons[prev.reason] || '바로 전';
+    const undo = async () => {
       const ok = await CD.ui.confirm({
-        title: '백업 파일로 되살리기',
-        body: '‘' + next.profile.title + '’ 백업(학생 ' + next.students.length + '명)으로 바꿀까요? 지금 이 컴퓨터에 있는 자료는 백업 파일 내용으로 바뀌어요.',
-        ok: '되살리기',
-        danger: true,
+        title: '바로 전 상태로 되돌리기',
+        body: desc + ' 자료로 되돌릴까요? 지금 자료는 다시 되돌릴 수 있게 남겨요. 자동 백업을 쓰고 있다면 기존 파일 연결은 끊겨요.',
+        ok: '되돌리기', danger: true,
       });
       if (!ok) return;
-      store.replace(next);
-      CD.ui.toast('백업 파일로 되살렸어요.');
+      if (!store.restorePrevious()) { replaceFailed(); return; }
+      CD.ui.toast('바로 전 자료로 돌아왔어요.');
       CD.go('home');
-    }).catch(() => CD.ui.toast('파일을 읽지 못했어요.'));
+    };
+    return h('div', { class: 'row-btns' }, CD.ui.btn('바로 전 상태로 되돌리기', undo), h('p', { class: 'help small', text: desc + ' 자료 · ' + when(prev.at) }));
+  }
+
+  function unreadableBackups() {
+    const copies = store.unreadableCopies();
+    if (!copies.length) return null;
+    return h('div', { class: 'auto-backup' },
+      h('h3', { text: '읽지 못한 옛 자료' }),
+      h('p', { class: 'help small', text: '읽지 못한 자료도 원래 내용 그대로 파일로 받아 둘 수 있어요.' }),
+      copies.map(({ key, at }, i) => h('div', { class: 'row-btns' },
+        h('span', { class: 'help', text: '자료 ' + (i + 1) + (at ? ' · ' + when(at) : '') }),
+        CD.ui.btn('내려받기', () => {
+          const text = store.unreadableText(key);
+          if (text === null) { CD.ui.toast('이 자료를 읽지 못했어요.'); return; }
+          CD.download('학급대시보드-읽지못한자료-' + (at || i + 1) + '.txt', text, 'text/plain;charset=utf-8');
+        }, 'quiet sm', { aria: { label: '읽지 못한 자료 ' + (i + 1) + ' 내려받기' } }),
+        CD.ui.btn('지우기', async () => {
+          const ok = await CD.ui.confirm({ title: '읽지 못한 자료 지우기', body: '이 자료를 브라우저에서 지울까요? 남겨 둘 내용이라면 먼저 파일로 내려받아 주세요.', ok: '지우기', danger: true });
+          if (!ok) return;
+          if (!store.removeUnreadable(key)) { CD.ui.toast('읽지 못한 자료를 지우지 못했어요.'); return; }
+          CD.refresh();
+        }, 'quiet sm', { aria: { label: '읽지 못한 자료 ' + (i + 1) + ' 지우기' } }))));
+  }
+
+  async function startNewYear(v) {
+    const ok = await CD.ui.confirm({
+      title: '지난 학년도 백업 받기',
+      body: '먼저 백업 파일을 받아 주세요. 파일을 받은 뒤 새 학년도를 시작하면 지난 학년도 학생 명단과 기록을 비워요. 자동 백업을 쓰고 있다면 기존 파일 연결은 끊겨요.',
+      beforeOk: { label: '백업 파일 저장', run: B.download, required: true },
+      ok: '백업을 받았어요. 새로 시작하기', danger: true,
+    });
+    if (!ok) return;
+    const started = store.startNewYear({
+      title: v.title.slice(0, 40), year: v.year.slice(0, 20),
+      timetable: v.keep.includes('timetable') || v.keep.includes('subjects'), timetableSubjects: v.keep.includes('subjects'),
+      links: v.keep.includes('links'), roles: v.keep.includes('roles'), games: v.keep.includes('games'),
+    });
+    if (!started) { replaceFailed(); return; }
+    CD.ui.toast('새 학년도를 시작했어요. 학생 명단부터 넣어 주세요.');
+    CD.go('students');
   }
 
   function newYear() {
@@ -111,7 +170,7 @@
     const thisYear = new Date().getFullYear();
     CD.ui.form({
       title: '새 학년도 시작하기',
-      submit: '백업하고 새로 시작',
+      submit: '백업 받으러 가기',
       fields: [
         { name: 'title', label: '새 대시보드 이름', value: s.profile.title, required: true, placeholder: '예: 4학년 1반' },
         { name: 'year', label: '학년도', value: (new Date().getMonth() >= 10 ? thisYear + 1 : thisYear) + '학년도' },
@@ -123,39 +182,28 @@
           { value: 'games', label: '게임 문제' },
         ] },
       ],
-      onSubmit(v) {
-        // 지우기 전에 지금 자료를 백업 파일로 먼저 남긴다
-        CD.download(store.backupName(), store.exportText(), 'application/json');
-        store.startNewYear({
-          title: v.title.slice(0, 40), year: v.year.slice(0, 20),
-          timetable: v.keep.includes('timetable') || v.keep.includes('subjects'), timetableSubjects: v.keep.includes('subjects'),
-          links: v.keep.includes('links'), roles: v.keep.includes('roles'), games: v.keep.includes('games'),
-        });
-        CD.ui.toast('지난 자료는 백업 파일로 저장하고 새 학년도를 시작했어요. 학생 명단부터 넣어 주세요.');
-        CD.go('students');
-      },
+      onSubmit(v) { queueMicrotask(() => startNewYear(v)); },
     });
   }
 
   function render(root) {
     const s = store.state;
-    const title = h('input', { type: 'text', id: 'setTitle', maxlength: 40, value: s.profile.title });
-    const year = h('input', { type: 'text', id: 'setYear', maxlength: 20, value: s.profile.year });
-    const motto = h('input', { type: 'text', id: 'setMotto', maxlength: 60, value: s.profile.motto, placeholder: '예: 서로 돕고 함께 웃는 반' });
-    const saveProfile = () => {
-      s.profile.title = title.value.trim().slice(0, 40) || '우리 반';
-      s.profile.year = year.value.trim().slice(0, 20);
-      s.profile.motto = motto.value.trim().slice(0, 60);
+    const profileInput = (name, id, maxlength, placeholder) => h('input', { type: 'text', name, id, maxlength, value: s.profile[name], placeholder });
+    const saveProfile = (e) => {
+      if (e.isComposing) return;
+      const { name, value, maxLength } = e.target;
+      const next = value.trim().slice(0, maxLength) || (name === 'title' ? '우리 반' : '');
+      if (s.profile[name] === next) return;
+      s.profile[name] = next;
       store.save();
-      CD.ui.toast('이름과 급훈을 저장했어요.');
     };
     const profile = h('section', { class: 'section' },
       h('h2', { text: '대시보드 이름과 급훈' }),
-      h('form', { class: 'form-grid ruled', style: { 'padding-top': '1rem' }, on: { submit: (e) => { e.preventDefault(); saveProfile(); } } },
-        h('div', { class: 'field' }, h('label', { for: 'setTitle', text: '이름 (목차 맨 위에 보여요)' }), title),
-        h('div', { class: 'field' }, h('label', { for: 'setYear', text: '학년도' }), year),
-        h('div', { class: 'field', style: { 'grid-column': '1 / -1' } }, h('label', { for: 'setMotto', text: '급훈 (오늘 화면 가운데에 보여요)' }), motto),
-        h('div', { class: 'row-btns', style: { 'grid-column': '1 / -1' } }, h('button', { type: 'submit', class: 'btn primary', text: '저장' }))));
+      h('form', { class: 'form-grid ruled', style: { 'padding-top': '1rem' }, on: { input: saveProfile, compositionend: saveProfile, submit: (e) => e.preventDefault() } },
+        h('div', { class: 'field' }, h('label', { for: 'setTitle', text: '이름 (목차 맨 위에 보여요)' }), profileInput('title', 'setTitle', 40)),
+        h('div', { class: 'field' }, h('label', { for: 'setYear', text: '학년도' }), profileInput('year', 'setYear', 20)),
+        h('div', { class: 'field', style: { 'grid-column': '1 / -1' } }, h('label', { for: 'setMotto', text: '급훈 (오늘 화면 가운데에 보여요)' }), profileInput('motto', 'setMotto', 60, '예: 서로 돕고 함께 웃는 반')),
+        h('p', { class: 'help small', style: { 'grid-column': '1 / -1' }, text: '적는 대로 저장해요.' })));
 
     // 자료가 어디에 남는지 설정 맨 위에서 먼저 알린다. 바깥 전송은 index.html의 보안 규칙(CSP)이 막는다
     const local = h('section', { class: 'section' },
@@ -195,13 +243,19 @@
         h('label', { class: 'switch' }, soundInput, h('span', { class: 'track' }), h('span', { text: '도장, 돌림판, 게임, 타이머 소리 내기' }))));
 
     const file = h('input', { type: 'file', accept: '.json,application/json', hidden: true, on: { change: (e) => { restore(e.target.files[0]); e.target.value = ''; } } });
+    const lastBackup = h('p', { class: 'help small', text: ago(s.meta.lastBackupAt) });
+    const auto = h('div', null, autoBackup());
+    updateBackupStatus = () => {
+      lastBackup.textContent = ago(store.state.meta.lastBackupAt);
+      auto.replaceChildren(autoBackup());
+    };
     const backup = h('section', { class: 'section' },
       h('h2', { text: '백업과 복원' }),
       h('div', { class: 'ruled', style: { 'padding-top': '0.8rem', display: 'grid', gap: '0.8rem' } },
         h('p', { class: 'help', text: '자료는 이 컴퓨터의 브라우저에만 저장돼요. 백업 파일에는 출결, 관찰 기록, 평가 결과도 들어 있으니 안전한 곳에 두세요. 학교 컴퓨터는 다시 켜면 지워지기도 하니 일주일에 한 번쯤 백업 파일을 저장해 두세요. 다른 컴퓨터에서는 ‘백업 파일 불러오기’로 똑같이 되살려요.' }),
-        h('p', { class: 'help small', text: ago(s.meta.lastBackupAt) }),
-        h('div', { class: 'row-btns' }, CD.ui.btn('백업 파일 저장', saveBackup, 'primary'), CD.ui.btn('백업 파일 불러오기', () => file.click()), file),
-        autoBackup()));
+        lastBackup,
+        h('div', { class: 'row-btns' }, CD.ui.btn('백업 파일 저장', B.download, 'primary'), CD.ui.btn('백업 파일 불러오기', () => file.click()), file),
+        previousBackup(), unreadableBackups(), auto));
 
     const year2 = h('section', { class: 'section' },
       h('h2', { text: '새 학년도' }),
@@ -218,5 +272,5 @@
     root.append(CD.ui.page('설정', [], h('div', { class: 'settings' }, local, profile, features, neis, sound, backup, year2, about)));
   }
 
-  CD.modules.register({ id: 'settings', title: '설정', group: 'manage', order: 999, always: true, bottom: true, render });
+  CD.modules.register({ id: 'settings', title: '설정', group: 'manage', order: 999, always: true, bottom: true, render, leave() { updateBackupStatus = null; } });
 })(window.CD = window.CD || {});
