@@ -21,8 +21,20 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
-  <link rel="stylesheet" href="fonts/pretendard/pretendard.css?v=1">
-  <link rel="stylesheet" href="css/style.css?v=9">
+  <link rel="stylesheet" href="fonts/pretendard/pretendard.css?v=b8f1107f94">
+  <link rel="stylesheet" href="css/style.css?v=bbf9bcc69d">
+  <!-- 기능 스크립트는 tools/build.mjs가 js/ 원본을 묶은 파일 하나로 받는다. 글꼴보다 먼저 받도록 우선순위를 높인다 -->
+  <script src="js/app.bundle.js?v=93defa2380" defer fetchpriority="high"></script>
+  <!-- 스크립트가 오기 전에 보이는 가벼운 뼈대(#boot). 본문을 그리고 나면 js/start.js가 지운다 -->
+  <style>
+    .boot { min-height: 100vh; }
+    .boot-title { font-size: 1.75rem; font-weight: 800; letter-spacing: -0.02em; line-height: 1.2; padding-bottom: 0.85rem; border-bottom: 2px solid var(--ink); margin-bottom: 1.4rem; }
+    .boot-msg { color: var(--ink-3); margin-bottom: 1.2rem; }
+    .boot-bar { display: block; height: 0.9rem; margin: 0 0 0.9rem; border-radius: var(--r); background: var(--paper-2); }
+    .boot-bar:nth-child(odd) { width: 72%; }
+    .boot-bar:nth-child(even) { width: 54%; }
+  </style>
+  <noscript><style>.boot { display: none; }</style></noscript>
 </head>
 <body>
   <svg class="sprite" aria-hidden="true" focusable="false">
@@ -76,6 +88,11 @@
       </div>
       <div class="sample-bar backup-bar" id="backupBar" role="status" hidden></div>
       <main class="main" id="main" tabindex="-1"></main>
+      <div class="page boot" id="boot">
+        <p class="boot-title">학급 대시보드</p>
+        <p class="boot-msg" role="status">화면을 여는 중이에요.</p>
+        <div aria-hidden="true"><span class="boot-bar"></span><span class="boot-bar"></span><span class="boot-bar"></span><span class="boot-bar"></span></div>
+      </div>
     </div>
   </div>
 
@@ -108,40 +125,5 @@
 
   <noscript><p class="noscript">학급 대시보드는 자바스크립트를 켜야 쓸 수 있어요.</p></noscript>
 
-  <script src="js/core/util.js?v=1"></script>
-  <script src="js/core/korean.js?v=1"></script>
-  <script src="js/core/store.js?v=6"></script>
-  <script src="js/core/sound.js?v=1"></script>
-  <script src="js/core/wheel.js?v=1"></script>
-  <script src="js/core/ui.js?v=2"></script>
-  <script src="js/core/backup.js?v=2"></script>
-  <script src="js/core/qrcode.js?v=1"></script>
-  <script src="js/app.js?v=2"></script>
-  <script src="js/modules/home.js?v=4"></script>
-  <script src="js/modules/timetable.js?v=2"></script>
-  <script src="js/modules/meal.js?v=1"></script>
-  <script src="js/modules/notice.js?v=2"></script>
-  <script src="js/modules/attendance.js?v=1"></script>
-  <script src="js/modules/checks.js?v=1"></script>
-  <script src="js/modules/praise.js?v=1"></script>
-  <script src="js/modules/reading.js?v=1"></script>
-  <script src="js/modules/roles.js?v=1"></script>
-  <script src="js/modules/students.js?v=4"></script>
-  <script src="js/modules/notes.js?v=2"></script>
-  <script src="js/modules/grades.js?v=2"></script>
-  <script src="js/modules/sheet.js?v=2"></script>
-  <script src="js/modules/seats.js?v=1"></script>
-  <script src="js/modules/budget.js?v=1"></script>
-  <script src="js/modules/events.js?v=2"></script>
-  <script src="js/modules/links.js?v=2"></script>
-  <script src="js/data/quiz-bank.js?v=1"></script>
-  <script src="js/modules/games.js?v=3"></script>
-  <script src="js/modules/games-more.js?v=1"></script>
-  <script src="js/modules/pick.js?v=1"></script>
-  <script src="js/modules/timer.js?v=1"></script>
-  <script src="js/modules/qr.js?v=1"></script>
-  <script src="js/modules/quiet.js?v=1"></script>
-  <script src="js/modules/settings.js?v=8"></script>
-  <script src="js/start.js?v=1"></script>
 </body>
 </html>
