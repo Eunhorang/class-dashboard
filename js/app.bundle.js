@@ -352,6 +352,7 @@ try {
 
   const KEY = 'class-dashboard/v1';
   const BEFORE_KEY = 'class-dashboard/before-restore';
+  const PREVIOUS_DAYS = 30;
   const UNREADABLE_PREFIX = KEY + '-unreadable-';
   const WHEEL_KEY = 'bingle-wheel/v1';
   const D = CD.date;
@@ -654,7 +655,9 @@ try {
   /* ---------- 읽고 쓰기 ---------- */
   let state = null;
   let timer = 0;
+  let previousTimer = 0;
   let dirty = false;
+  let unsavedEdits = false;
   let canSave = true;
   let recovery = null;
   let pendingExternal = null;
@@ -707,6 +710,7 @@ try {
       }
     }
     if (!state) { state = sample(); dirty = true; }
+    previous();
     return state;
   }
   function writeNow() {
@@ -719,6 +723,7 @@ try {
       localStorage.setItem(KEY, JSON.stringify(state));
       canSave = true;
       dirty = false;
+      unsavedEdits = false;
     } catch (e) {
       canSave = false;
     }
@@ -729,25 +734,42 @@ try {
     state.meta.updatedAt = Date.now();
     state.meta.edited = true;
     dirty = true;
+    unsavedEdits = true;
     clearTimeout(timer);
     timer = setTimeout(writeNow, 200);
     emit('edit');
   }
   window.addEventListener('pagehide', writeNow);
-  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') writeNow(); });
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') writeNow();
+    else previous();
+  });
 
   function acceptExternal(next) {
+    const discardedEdits = unsavedEdits;
     clearTimeout(timer);
     timer = 0;
     pendingExternal = null;
     dirty = false;
+    unsavedEdits = false;
     state = next;
     emit('external');
+    if (discardedEdits) emit('external-discarded');
   }
   function applyPendingExternal() {
     if (pendingExternal && !document.querySelector('dialog[open]')) acceptExternal(pendingExternal);
   }
   window.addEventListener('storage', (e) => {
+    if (e.key === BEFORE_KEY) {
+      previous();
+      emit('previous-change');
+      return;
+    }
+    if (e.key && e.key.startsWith(UNREADABLE_PREFIX)) {
+      if (recovery && recovery.key === e.key && e.newValue === null) recovery = null;
+      emit('storage-status');
+      return;
+    }
     if (e.key !== KEY || !e.newValue) return;
     try {
       const next = normalize(JSON.parse(e.newValue));
@@ -782,20 +804,46 @@ try {
     return null;
   }
   function previous() {
+    clearTimeout(previousTimer);
     try {
-      const copy = JSON.parse(localStorage.getItem(BEFORE_KEY));
-      return copy && copy.data && copy.data.v === 1 ? copy : null;
+      const raw = localStorage.getItem(BEFORE_KEY);
+      if (raw === null) return null;
+      let copy;
+      try { copy = JSON.parse(raw); } catch (e) { /* 읽을 수 없는 사본도 정리한다 */ }
+      const expiresAt = copy && Number.isFinite(copy.at) ? copy.at + PREVIOUS_DAYS * 86400000 : 0;
+      const remaining = expiresAt - Date.now();
+      if (remaining <= 0) {
+        if (localStorage.getItem(BEFORE_KEY) === raw) {
+          localStorage.removeItem(BEFORE_KEY);
+          emit('previous-change');
+        }
+        return null;
+      }
+      // 브라우저의 타이머 범위를 넘는 기간은 나눠 기다린다.
+      previousTimer = setTimeout(previous, Math.min(remaining, 0x7fffffff));
+      return copy.data && copy.data.v === 1 ? { ...copy, expiresAt } : null;
     } catch (e) { return null; }
+  }
+  function matchesPrevious(copy, expected) {
+    return copy && (!expected || (copy.at === expected.at && copy.id === expected.id));
+  }
+  function removePrevious(expected) {
+    if (!matchesPrevious(previous(), expected)) return false;
+    try { localStorage.removeItem(BEFORE_KEY); } catch (e) { return false; }
+    clearTimeout(previousTimer);
+    emit('previous-change');
+    return true;
   }
   function replace(next, reason = 'restore') {
     if (pendingExternal) return false;
+    previous();
     const replacement = { ...next, meta: { ...next.meta, sample: reason === 'undo' && next.meta.sample, replaceId: CD.uid() } };
     let oldCopy;
     let savedCopy = false;
     try {
       preserveUnreadable();
       oldCopy = localStorage.getItem(BEFORE_KEY);
-      localStorage.setItem(BEFORE_KEY, JSON.stringify({ at: Date.now(), reason, data: state }));
+      localStorage.setItem(BEFORE_KEY, JSON.stringify({ id: replacement.meta.replaceId, at: Date.now(), reason, data: state }));
       savedCopy = true;
       localStorage.setItem(KEY, JSON.stringify(replacement));
     } catch (e) {
@@ -811,14 +859,16 @@ try {
     clearTimeout(timer);
     timer = 0;
     dirty = false;
+    unsavedEdits = false;
     canSave = true;
     state = replacement;
+    previous();
     emit('replace');
     return true;
   }
-  function restorePrevious() {
+  function restorePrevious(expected) {
     const copy = previous();
-    const next = copy && normalize(copy.data);
+    const next = matchesPrevious(copy, expected) && normalize(copy.data);
     return !!next && replace(next, 'undo');
   }
 
@@ -877,6 +927,7 @@ try {
 
   CD.store = {
     KEY,
+    PREVIOUS_DAYS,
     DEFAULT_PERIODS,
     get state() { return state; },
     get canSave() { return canSave; },
@@ -896,6 +947,7 @@ try {
     parseBackup,
     replace,
     previous,
+    removePrevious,
     restorePrevious,
     startNewYear,
     clearSample,
@@ -1042,7 +1094,8 @@ try {
   const FILL_A = '#FFFFFF';
   const FILL_B = '#F0F2F4';
   const FILL_C = '#F7F8F9';
-  const DIM_TEXT = '#687079'; // CSS의 --dim과 같은 색
+  const DIM_TEXT = '#7c848d'; // CSS의 --dim과 같은 색
+  const DIM_TEXT_SMALL = '#687079'; // 작은 글자는 흐림 바탕과 4.5:1 이상으로 맞춘다.
   const STAMP = '#D2392C';
   const FONT = '"Pretendard Variable", Pretendard, -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", system-ui, sans-serif';
 
@@ -1188,7 +1241,8 @@ try {
         ctx.save();
         ctx.translate(c, c);
         ctx.rotate(i * step + step / 2);
-        ctx.fillStyle = highlight >= 0 && !isHi ? DIM_TEXT : INK;
+        const dimText = fs < 24 ? DIM_TEXT_SMALL : DIM_TEXT;
+        ctx.fillStyle = highlight >= 0 && !isHi ? dimText : INK;
         ctx.fillText(text, outer, fs * 0.04);
         ctx.restore();
       }
@@ -1902,7 +1956,7 @@ try {
     try { const t = new Date(JSON.parse(text).exportedAt); if (!isNaN(t)) when = CD.date.shortDate(CD.date.iso(t)) + ' ' + String(t.getHours()).padStart(2, '0') + ':' + String(t.getMinutes()).padStart(2, '0'); } catch (e) { /* 날짜 없음 */ }
     const ok = await CD.ui.confirm({
       title: '자동 백업 파일 불러와 이어 쓰기',
-      body: '‘' + next.profile.title + '’ 자료(학생 ' + next.students.length + '명' + (when ? ', ' + when + '에 저장' : '') + ')로 바꿀까요? 바꾸기 전 자료는 설정에서 되돌릴 수 있어요. 앞으로 바뀌는 내용은 지금 고른 파일에 이어서 저장해요.',
+      body: '‘' + next.profile.title + '’ 자료(학생 ' + next.students.length + '명' + (when ? ', ' + when + '에 저장' : '') + ')로 바꿀까요? 앞으로 바뀌는 내용은 지금 고른 파일에 이어서 저장해요. 바꾸기 전 자료는 설정에서 되돌릴 수 있고 ' + store.PREVIOUS_DAYS + '일 뒤 지워져요.',
       ok: '불러와 이어 쓰기',
       danger: true,
     });
@@ -1976,9 +2030,10 @@ try {
     const localFailed = !store.canSave;
     const autoFailed = !!(connection && connection.failed);
     const recovered = store.recoveredUnreadable;
+    const archived = !recovered && store.unreadableCopies().length > 0;
     const urgent = localFailed || autoFailed || recovered;
     const n = nudge();
-    bar.hidden = !urgent && !n;
+    bar.hidden = !urgent && !n && !archived;
     bar.style.display = urgent ? 'flex' : '';
     bar.style.position = urgent ? 'sticky' : '';
     bar.style.top = urgent ? document.querySelector('.topbar').offsetHeight + 'px' : '';
@@ -1987,7 +2042,7 @@ try {
     const btn = (text, fn) => h('button', { type: 'button', class: 'text-btn teacher-only', text, on: { click: fn } });
     const settings = () => CD.go('settings');
     let message = '';
-    let actions;
+    let actions = () => [];
     if (urgent) {
       message = [
         localFailed && '이 브라우저에 저장하지 못하고 있어요. 지금 자료를 백업 파일로 남겨 두세요.',
@@ -1995,7 +2050,7 @@ try {
         recovered && '전에 저장한 자료를 읽지 못해서 처음에 예시를 열었어요. 설정에서 읽지 못한 자료를 확인할 수 있어요.',
       ].filter(Boolean).join(' ');
       actions = () => [localFailed || autoFailed ? btn('백업 파일 저장', download) : null,
-        recovered ? btn('읽지 못한 자료 보기', settings) : autoFailed ? btn('자동 백업 설정', settings) : null];
+        recovered ? btn('읽지 못한 자료 보기', settings) : autoFailed && !archived ? btn('자동 백업 설정', settings) : null];
     } else if (n && n.kind === 'paused') {
       message = '자동 백업이 멈춰 있어요. 쓰기를 허락하면 이어서 저장해요.';
       actions = () => [btn('이어서 저장하기', resume)];
@@ -2003,7 +2058,12 @@ try {
       message = n.kind === 'old' ? '백업한 지 ' + n.days + '일 지났어요.'
         : n.kind === 'sample-edited' ? '예시를 고치거나 새로 적은 내용이 있어요. 백업 파일로 남겨 두세요.'
         : '아직 백업 파일을 한 번도 저장하지 않았어요.';
-      actions = () => [btn('백업 파일 저장', download), supported ? btn('자동 백업 켜기', settings) : null];
+      actions = () => [btn('백업 파일 저장', download), supported && !archived ? btn('자동 백업 켜기', settings) : null];
+    }
+    if (archived) {
+      message += (message ? ' ' : '') + '읽지 못한 옛 자료가 남아 있어요. 설정에서 확인할 수 있어요.';
+      const backupActions = actions;
+      actions = () => [...backupActions(), btn('읽지 못한 자료 보기', settings)];
     }
     if (message === barMessage) return;
     barMessage = message;
@@ -2463,11 +2523,12 @@ try {
   }
   async function clearSample() {
     const edited = store.state.meta.edited;
+    const body = edited
+      ? '예시뿐 아니라 지금까지 적은 것도 지워져요. 남겨 둘 내용이 있으면 먼저 백업 파일을 받아 두세요.'
+      : '예시로 넣어 둔 학생, 시간표, 체크, 운영비를 모두 지우고 빈 대시보드에서 시작해요. 학습 사이트와 게임 문제도 함께 지워져요.';
     const ok = await CD.ui.confirm({
       title: '예시 자료 지우기',
-      body: edited
-        ? '예시뿐 아니라 지금까지 적은 것도 지워져요. 남겨 둘 내용이 있으면 먼저 백업 파일을 받아 두세요.'
-        : '예시로 넣어 둔 학생, 시간표, 체크, 운영비를 모두 지우고 빈 대시보드에서 시작해요. 학습 사이트와 게임 문제도 함께 지워져요.',
+      body: body + ' 되돌리기 사본은 ' + store.PREVIOUS_DAYS + '일 뒤 저절로 지워져요.',
       beforeOk: edited ? { label: '백업 파일 저장', run: CD.backupFile.download } : null,
       ok: '지우고 시작하기', danger: true,
     });
@@ -2577,6 +2638,7 @@ try {
       if (why === 'replace') CD.ui.privacy.close();
       if (why === 'external' || why === 'replace') render();
       if (why === 'edit') { renderNav(); renderSampleBar(); }
+      if (why === 'external-discarded') CD.ui.toast('다른 탭의 자료를 반영하면서 이 탭에서 바꾼 내용 일부를 저장하지 못했어요.');
     });
 
     window.addEventListener('hashchange', render);
@@ -5182,7 +5244,7 @@ try {
     const counts = {};
     const lines = [];
     let taken = 0;
-    Object.keys(s.attendance.taken || {}).forEach((d) => { if (inRange(d, r)) taken++; });
+    Object.entries(s.attendance.taken || {}).forEach(([d, t]) => { if (t && inRange(d, r)) taken++; });
     Object.keys(s.attendance.log).filter((d) => inRange(d, r)).sort().forEach((d) => {
       const rec = s.attendance.log[d][k.id];
       if (!rec) return;
@@ -8509,8 +8571,11 @@ try {
   const D = CD.date;
   const store = CD.store;
   const B = CD.backupFile;
+  const retentionNote = '되돌리기 사본은 ' + store.PREVIOUS_DAYS + '일 뒤 저절로 지워져요.';
   let updateBackupStatus = null;
+  let updatePrevious = null;
   B.onChange(() => { if (updateBackupStatus) updateBackupStatus(); });
+  store.onChange((s, why) => { if (why === 'previous-change' && updatePrevious) updatePrevious(); });
 
   const FEATURE_INFO = {
     attendance: '날마다 결석·지각·조퇴·결과, 달별로 모아 보기',
@@ -8596,7 +8661,7 @@ try {
     if (!next) { CD.ui.toast('학급 대시보드 백업 파일이 아니에요. 다른 파일을 골라 주세요.'); return; }
     const ok = await CD.ui.confirm({
       title: '백업 파일로 되살리기',
-      body: '‘' + next.profile.title + '’ 백업(학생 ' + next.students.length + '명)으로 바꿀까요? 지금 자료는 설정에서 되돌릴 수 있어요. 자동 백업을 쓰고 있다면 기존 파일 연결은 끊겨요.',
+      body: '‘' + next.profile.title + '’ 백업(학생 ' + next.students.length + '명)으로 바꿀까요? 지금 자료는 설정에서 되돌릴 수 있어요. ' + retentionNote + ' 자동 백업을 쓰고 있다면 기존 파일 연결은 끊겨요.',
       ok: '되살리기', danger: true,
     });
     if (!ok) return;
@@ -8608,6 +8673,11 @@ try {
   function previousBackup() {
     const prev = store.previous();
     if (!prev) return null;
+    const expected = { id: prev.id, at: prev.at };
+    const date = (ts) => {
+      const t = new Date(ts);
+      return t.getFullYear() + '년 ' + D.longDate(D.iso(t));
+    };
     const reasons = {
       restore: '백업 파일을 불러오기 전', 'auto-restore': '자동 백업 파일을 불러오기 전',
       sample: '예시를 지우기 전', 'new-year': '새 학년도를 시작하기 전', undo: '되돌리기 전',
@@ -8616,15 +8686,27 @@ try {
     const undo = async () => {
       const ok = await CD.ui.confirm({
         title: '바로 전 상태로 되돌리기',
-        body: desc + ' 자료로 되돌릴까요? 지금 자료는 다시 되돌릴 수 있게 남겨요. 자동 백업을 쓰고 있다면 기존 파일 연결은 끊겨요.',
+        body: desc + ' 자료로 되돌릴까요? 지금 자료는 다시 되돌릴 수 있게 남겨요. ' + retentionNote + ' 자동 백업을 쓰고 있다면 기존 파일 연결은 끊겨요.',
         ok: '되돌리기', danger: true,
       });
       if (!ok) return;
-      if (!store.restorePrevious()) { replaceFailed(); return; }
+      if (!store.restorePrevious(expected)) { CD.ui.toast('바로 전 자료로 되돌리지 못했어요. 남은 사본과 브라우저 저장 공간을 확인해 주세요.'); return; }
       CD.ui.toast('바로 전 자료로 돌아왔어요.');
       CD.go('home');
     };
-    return h('div', { class: 'row-btns' }, CD.ui.btn('바로 전 상태로 되돌리기', undo), h('p', { class: 'help small', text: desc + ' 자료 · ' + when(prev.at) }));
+    const remove = async () => {
+      const ok = await CD.ui.confirm({
+        title: '바로 전 자료 지우기',
+        body: '브라우저에 남겨 둔 바로 전 자료를 지울까요? 지우면 이 사본으로 되돌릴 수 없어요.',
+        ok: '지우기', danger: true,
+      });
+      if (!ok) return;
+      if (!store.removePrevious(expected)) { CD.ui.toast('바로 전 자료를 지우지 못했어요. 남은 사본을 확인해 주세요.'); return; }
+      CD.ui.toast('바로 전 자료를 지웠어요.');
+    };
+    return h('div', { class: 'auto-backup' },
+      h('p', { class: 'help small', text: desc + ' 자료예요. ' + date(prev.at) + '에 만들었어요. ' + date(prev.expiresAt) + '에 저절로 지워져요.' }),
+      h('div', { class: 'row-btns' }, CD.ui.btn('바로 전 상태로 되돌리기', undo), CD.ui.btn('바로 전 자료 지우기', remove, 'quiet')));
   }
 
   function unreadableBackups() {
@@ -8651,7 +8733,7 @@ try {
   async function startNewYear(v) {
     const ok = await CD.ui.confirm({
       title: '지난 학년도 백업 받기',
-      body: '먼저 백업 파일을 받아 주세요. 파일을 받은 뒤 새 학년도를 시작하면 지난 학년도 학생 명단과 기록을 비워요. 자동 백업을 쓰고 있다면 기존 파일 연결은 끊겨요.',
+      body: '먼저 백업 파일을 받아 주세요. 파일을 받은 뒤 새 학년도를 시작하면 지난 학년도 학생 명단과 기록을 비워요. ' + retentionNote + ' 자동 백업을 쓰고 있다면 기존 파일 연결은 끊겨요.',
       beforeOk: { label: '백업 파일 저장', run: B.download, required: true },
       ok: '백업을 받았어요. 새로 시작하기', danger: true,
     });
@@ -8745,6 +8827,14 @@ try {
 
     const file = h('input', { type: 'file', accept: '.json,application/json', hidden: true, on: { change: (e) => { restore(e.target.files[0]); e.target.value = ''; } } });
     const lastBackup = h('p', { class: 'help small', text: ago(s.meta.lastBackupAt) });
+    const before = h('div');
+    updatePrevious = () => {
+      const copy = previousBackup();
+      if (copy) before.replaceChildren(copy);
+      else before.replaceChildren();
+      before.hidden = !copy;
+    };
+    updatePrevious();
     const auto = h('div', null, autoBackup());
     updateBackupStatus = () => {
       lastBackup.textContent = ago(store.state.meta.lastBackupAt);
@@ -8756,7 +8846,7 @@ try {
         h('p', { class: 'help', text: '자료는 이 컴퓨터의 브라우저에만 저장돼요. 백업 파일에는 출결, 관찰 기록, 평가 결과도 들어 있으니 안전한 곳에 두세요. 학교 컴퓨터는 다시 켜면 지워지기도 하니 일주일에 한 번쯤 백업 파일을 저장해 두세요. 다른 컴퓨터에서는 ‘백업 파일 불러오기’로 똑같이 되살려요.' }),
         lastBackup,
         h('div', { class: 'row-btns' }, CD.ui.btn('백업 파일 저장', B.download, 'primary'), CD.ui.btn('백업 파일 불러오기', () => file.click()), file),
-        previousBackup(), unreadableBackups(), auto));
+        before, unreadableBackups(), auto));
 
     const year2 = h('section', { class: 'section' },
       h('h2', { text: '새 학년도' }),
@@ -8773,7 +8863,7 @@ try {
     root.append(CD.ui.page('설정', [], h('div', { class: 'settings' }, local, profile, features, neis, sound, backup, year2, about)));
   }
 
-  CD.modules.register({ id: 'settings', title: '설정', group: 'manage', order: 999, always: true, bottom: true, render, leave() { updateBackupStatus = null; } });
+  CD.modules.register({ id: 'settings', title: '설정', group: 'manage', order: 999, always: true, bottom: true, render, leave() { updateBackupStatus = null; updatePrevious = null; } });
 })(window.CD = window.CD || {});
 } catch (e) { setTimeout(() => { throw e; }); }
 
