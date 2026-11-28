@@ -268,18 +268,11 @@ try {
     return unit === '개' ? '하나' : '한 명';
   }
 
-  // 엑셀·나이스 표 한 줄: 번호처럼 숫자만 있는 칸은 건너뛰고 처음 나오는 글자 칸을 이름으로 쓴다.
-  function cleanCell(line) {
-    const cells = line.split('\t').map((c) => c.trim()).filter(Boolean);
-    let s;
-    if (cells.length > 1) {
-      s = cells.find((c) => !/^[\d.\-/:\s]+$/.test(c)) || cells[0];
-    } else {
-      s = cells[0] || '';
-      // "1. 김민준", "3) 이서연", "12번 박도윤", "7 최하은" 앞 번호 떼기
-      const m = s.match(/^(\d{1,3})(?:\s*[.)번]\s*|\s+)(.+)$/);
-      if (m && /[^\d\s]/.test(m[2])) s = m[2];
-    }
+  function cleanName(value) {
+    let s = (value || '').trim();
+    // "1. 김민준", "3) 이서연", "12번 박도윤", "7 최하은" 앞 번호 떼기
+    const m = s.match(/^(\d{1,3})(?:\s*[.)번]\s*|\s+)(.+)$/);
+    if (m && /[^\d\s]/.test(m[2])) s = m[2];
     return s.replace(/\s+/g, ' ').trim().slice(0, 40);
   }
 
@@ -287,15 +280,25 @@ try {
   function parseNames(text) {
     const out = [];
     const lines = String(text || '').replace(/\r\n?/g, '\n').split('\n');
-    // 엑셀·나이스 표의 머리줄(번호, 이름, 성별 …)은 이름이 아니라서 건너뛴다
-    const HEAD = /^(번호|출석번호|이름|성명|성별|학번|학년|반|생년월일|비고|연락처)$/;
+    const NAME_HEAD = /^(이름|성명)$/;
+    const HEAD = /^(번호|출석번호|이름|성명|성별|학번|학년|반|학년\s*\/?\s*반|생년월일|비고|연락처)$/;
+    const TABLE_DETAIL = /^(?:[\d.\-/:\s]+|\d+\s*학년(?:\s*[-/]?\s*\d+\s*반)?|\d+\s*[반번]|남|여|남자|여자|남성|여성|m|f)$/i;
+    let nameCol = -1;
     for (const line of lines) {
       if (!line.trim()) continue;
-      const cells = line.split('\t').map((c) => c.trim()).filter(Boolean);
-      if (cells.some((c) => HEAD.test(c)) && (cells.length > 1 || /^(이름|성명)$/.test(cells[0]))) continue;
-      const parts = line.includes('\t') ? [line] : line.split(/[,，、;；]/);
+      const cells = line.split('\t').map((c) => c.trim());
+      let parts;
+      if (cells.length > 1) {
+        const header = cells.findIndex((c) => NAME_HEAD.test(c));
+        if (header >= 0 || cells.every((c) => !c || HEAD.test(c))) { nameCol = header; continue; }
+        // 빈 칸도 열 위치에 포함한다. 이름 열을 아는 표에서는 그 칸만 읽는다.
+        parts = [nameCol >= 0 ? cells[nameCol] : cells.find((c) => c && !HEAD.test(c) && !TABLE_DETAIL.test(c))];
+      } else {
+        if (NAME_HEAD.test(cells[0])) continue;
+        parts = line.split(/[,，、;；]/);
+      }
       for (const p of parts) {
-        const name = cleanCell(p);
+        const name = cleanName(p);
         if (name) out.push(name);
         if (out.length >= 500) return out;
       }
@@ -348,6 +351,8 @@ try {
   'use strict';
 
   const KEY = 'class-dashboard/v1';
+  const BEFORE_KEY = 'class-dashboard/before-restore';
+  const UNREADABLE_PREFIX = KEY + '-unreadable-';
   const WHEEL_KEY = 'bingle-wheel/v1';
   const D = CD.date;
 
@@ -369,7 +374,7 @@ try {
     DAYS.forEach((d) => { grid[d] = DEFAULT_PERIODS.map(() => ''); });
     return {
       v: 1,
-      meta: { createdAt: t, updatedAt: t, lastBackupAt: 0, sample: false },
+      meta: { createdAt: t, updatedAt: t, lastBackupAt: 0, sample: false, edited: false, replaceId: '' },
       profile: { title: '우리 반', year: new Date().getFullYear() + '학년도', motto: '' },
       features: {},
       students: [],
@@ -514,14 +519,20 @@ try {
     return o;
   }
   function checkItems(list) {
-    return arr(list).map((x) => ({ id: idOr(x && x.id), title: str(x && x.title, 80), due: isoOr(x && x.due), createdAt: Number(x && x.createdAt) || Date.now(), done: doneMap(x && x.done) })).filter((x) => x.title);
+    return arr(list).map((x) => ({ id: idOr(x && x.id), title: str(x && x.title, 80), due: isoOr(x && x.due), createdAt: Number(x && x.createdAt) || Date.now(), done: doneMap(x && x.done), archived: !!x && x.archived === true })).filter((x) => x.title);
   }
 
   function normalize(raw) {
     if (!raw || typeof raw !== 'object' || raw.v !== 1) return null;
     const s = blank();
     const m = obj(raw.meta);
-    s.meta = { createdAt: Number(m.createdAt) || Date.now(), updatedAt: Number(m.updatedAt) || Date.now(), lastBackupAt: Number(m.lastBackupAt) || 0, sample: !!m.sample };
+    const createdAt = Number(m.createdAt) || Date.now();
+    const updatedAt = Number(m.updatedAt) || createdAt;
+    s.meta = {
+      createdAt, updatedAt, lastBackupAt: Number(m.lastBackupAt) || 0, sample: !!m.sample,
+      edited: m.edited === true || (m.edited == null && updatedAt > createdAt), // 예전 자료에도 수정한 때가 남아 있다
+      replaceId: str(m.replaceId, 40),
+    };
     const p = obj(raw.profile);
     s.profile = { title: str(p.title, 40) || '우리 반', year: str(p.year, 20), motto: str(p.motto, 60) };
     for (const [k, v] of Object.entries(obj(raw.features))) s.features[k] = v !== false;
@@ -593,7 +604,9 @@ try {
       }
       if (Object.keys(one).length) s.attendance.log[day] = one;
     }
-    for (const [day, t] of Object.entries(obj(att.taken))) if (isoOr(day) && t) s.attendance.taken[day] = Number(t) || 1;
+    for (const [day, t] of Object.entries(obj(att.taken))) {
+      if (isoOr(day) && (t === false || t)) s.attendance.taken[day] = t === false ? false : Number(t) || 1;
+    }
     const CATS = ['life', 'study', 'friend', 'praise', 'talk', 'etc'];
     s.notes = arr(raw.notes).map((x) => ({
       id: idOr(x && x.id), date: isoOr(x && x.date) || D.iso(), sids: arr(x && x.sids).filter((v) => typeof v === 'string').slice(0, 60),
@@ -641,46 +654,108 @@ try {
   /* ---------- 읽고 쓰기 ---------- */
   let state = null;
   let timer = 0;
+  let dirty = false;
   let canSave = true;
-  let onError = null;
+  let recovery = null;
+  let pendingExternal = null;
   const listeners = new Set();
+
+  function emit(why, next) { listeners.forEach((fn) => fn(state, why, next)); }
+
+  function unreadableCopies() {
+    let keys = [];
+    try { keys = Object.keys(localStorage).filter((key) => key.startsWith(UNREADABLE_PREFIX)); } catch (e) { /* 접근할 수 없음 */ }
+    if (recovery && !keys.includes(recovery.key)) keys.push(recovery.key);
+    return keys.map((key) => ({ key, at: Number(key.slice(UNREADABLE_PREFIX.length)) || 0 })).sort((a, b) => b.at - a.at);
+  }
+  function unreadableText(key) {
+    if (!key.startsWith(UNREADABLE_PREFIX)) return null;
+    if (recovery && recovery.key === key) return recovery.raw;
+    try { return localStorage.getItem(key); } catch (e) { return null; }
+  }
+  function preserveUnreadable() {
+    if (recovery && localStorage.getItem(recovery.key) !== recovery.raw) {
+      localStorage.setItem(recovery.key, recovery.raw);
+    }
+  }
+  function removeUnreadable(key) {
+    if (!key.startsWith(UNREADABLE_PREFIX)) return false;
+    try {
+      if (recovery && recovery.key === key) {
+        if (localStorage.getItem(KEY) === recovery.raw) localStorage.removeItem(KEY);
+        recovery = null;
+      }
+      localStorage.removeItem(key);
+    } catch (e) { return false; }
+    writeNow();
+    emit('storage-status');
+    return true;
+  }
 
   function load() {
     let raw = null;
     try { raw = localStorage.getItem(KEY); } catch (e) { canSave = false; }
-    if (raw) {
+    if (raw !== null) {
       try { state = normalize(JSON.parse(raw)); } catch (e) { state = null; }
-      if (!state) { try { localStorage.setItem(KEY + '-unreadable-' + Date.now(), raw); } catch (e) { /* 공간 부족 */ } }
+      if (!state) {
+        const copies = unreadableCopies();
+        const existing = copies.find(({ key }) => unreadableText(key) === raw);
+        let at = Date.now();
+        while (copies.some((copy) => copy.at === at)) at++;
+        recovery = { key: existing ? existing.key : UNREADABLE_PREFIX + at, raw };
+        try { preserveUnreadable(); } catch (e) { canSave = false; }
+      }
     }
-    if (!state) state = sample();
+    if (!state) { state = sample(); dirty = true; }
     return state;
   }
   function writeNow() {
     clearTimeout(timer);
     timer = 0;
-    if (!state) return;
+    if (!dirty || !state || pendingExternal) return;
+    const wasSaving = canSave;
     try {
+      preserveUnreadable();
       localStorage.setItem(KEY, JSON.stringify(state));
       canSave = true;
+      dirty = false;
     } catch (e) {
-      if (canSave && onError) onError(e);
       canSave = false;
     }
+    if (canSave !== wasSaving) emit('storage-status');
   }
   /** 바꾼 뒤 부른다: 저장을 예약하고 화면에 알린다. */
   function save() {
     state.meta.updatedAt = Date.now();
+    state.meta.edited = true;
+    dirty = true;
     clearTimeout(timer);
     timer = setTimeout(writeNow, 200);
-    listeners.forEach((fn) => fn(state));
+    emit('edit');
   }
   window.addEventListener('pagehide', writeNow);
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') writeNow(); });
+
+  function acceptExternal(next) {
+    clearTimeout(timer);
+    timer = 0;
+    pendingExternal = null;
+    dirty = false;
+    state = next;
+    emit('external');
+  }
+  function applyPendingExternal() {
+    if (pendingExternal && !document.querySelector('dialog[open]')) acceptExternal(pendingExternal);
+  }
   window.addEventListener('storage', (e) => {
     if (e.key !== KEY || !e.newValue) return;
     try {
       const next = normalize(JSON.parse(e.newValue));
-      if (next) { state = next; listeners.forEach((fn) => fn(state, 'external')); }
+      if (!next) return;
+      if (document.querySelector('dialog[open]')) {
+        pendingExternal = next;
+        emit('external-pending', next);
+      } else acceptExternal(next);
     } catch (err) { /* 무시 */ }
   });
 
@@ -692,7 +767,12 @@ try {
     const t = (state.profile.title || '학급').replace(/[\\/:*?"<>|\s]+/g, '-');
     return '학급대시보드-' + t + '-' + D.iso() + '.json';
   }
-  function markBackedUp() { state.meta.lastBackupAt = Date.now(); writeNow(); }
+  function markBackedUp() {
+    if (pendingExternal) return;
+    state.meta.lastBackupAt = Date.now();
+    dirty = true;
+    writeNow();
+  }
   /** 백업 파일 글을 읽어 자료로 바꾼다. 맞지 않으면 null. */
   function parseBackup(text) {
     try {
@@ -701,11 +781,45 @@ try {
     } catch (e) { /* 아래로 */ }
     return null;
   }
-  function replace(next) {
-    state = next;
-    state.meta.sample = false;
-    writeNow();
-    listeners.forEach((fn) => fn(state, 'replace'));
+  function previous() {
+    try {
+      const copy = JSON.parse(localStorage.getItem(BEFORE_KEY));
+      return copy && copy.data && copy.data.v === 1 ? copy : null;
+    } catch (e) { return null; }
+  }
+  function replace(next, reason = 'restore') {
+    if (pendingExternal) return false;
+    const replacement = { ...next, meta: { ...next.meta, sample: reason === 'undo' && next.meta.sample, replaceId: CD.uid() } };
+    let oldCopy;
+    let savedCopy = false;
+    try {
+      preserveUnreadable();
+      oldCopy = localStorage.getItem(BEFORE_KEY);
+      localStorage.setItem(BEFORE_KEY, JSON.stringify({ at: Date.now(), reason, data: state }));
+      savedCopy = true;
+      localStorage.setItem(KEY, JSON.stringify(replacement));
+    } catch (e) {
+      // 본 자료를 바꾸지 못했다면 이전 되돌리기 사본을 유지한다
+      if (savedCopy) {
+        try {
+          if (oldCopy === null) localStorage.removeItem(BEFORE_KEY);
+          else localStorage.setItem(BEFORE_KEY, oldCopy);
+        } catch (err) { /* 이번에 남긴 사본은 그대로 둔다 */ }
+      }
+      return false;
+    }
+    clearTimeout(timer);
+    timer = 0;
+    dirty = false;
+    canSave = true;
+    state = replacement;
+    emit('replace');
+    return true;
+  }
+  function restorePrevious() {
+    const copy = previous();
+    const next = copy && normalize(copy.data);
+    return !!next && replace(next, 'undo');
   }
 
   /* ---------- 새 학년도 ---------- */
@@ -730,14 +844,14 @@ try {
     next.quiet = CD.clone(prev.quiet);
     next.seats = Object.assign(next.seats, { rows: prev.seats.rows, cols: prev.seats.cols, pair: prev.seats.pair, view: prev.seats.view });
     next.meta.lastBackupAt = prev.meta.lastBackupAt;
-    replace(next);
+    return replace(next, 'new-year');
   }
 
   /** 예시 자료를 지우고 빈 대시보드로 (이름·급훈은 비운다) */
   function clearSample() {
     const next = blank();
     next.features = CD.clone(state.features);
-    replace(next);
+    return replace(next, 'sample');
   }
 
   /* ---------- 빙글빙글 돌림판 목록 불러오기 (같은 주소라 읽을 수 있다) ---------- */
@@ -765,16 +879,24 @@ try {
     KEY,
     DEFAULT_PERIODS,
     get state() { return state; },
+    get canSave() { return canSave; },
+    get recoveredUnreadable() { return !!recovery; },
+    get hasPendingExternal() { return !!pendingExternal; },
     load,
     save,
     writeNow,
     onChange(fn) { listeners.add(fn); return () => listeners.delete(fn); },
-    onError(fn) { onError = fn; },
+    applyPendingExternal,
+    unreadableCopies,
+    unreadableText,
+    removeUnreadable,
     exportText,
     backupName,
     markBackedUp,
     parseBackup,
     replace,
+    previous,
+    restorePrevious,
     startNewYear,
     clearSample,
     wheelLists,
@@ -920,7 +1042,7 @@ try {
   const FILL_A = '#FFFFFF';
   const FILL_B = '#F0F2F4';
   const FILL_C = '#F7F8F9';
-  const DIM_TEXT = '#A9B0B8';
+  const DIM_TEXT = '#687079'; // CSS의 --dim과 같은 색
   const STAMP = '#D2392C';
   const FONT = '"Pretendard Variable", Pretendard, -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", system-ui, sans-serif';
 
@@ -932,6 +1054,8 @@ try {
     const needle = opts.needle;
     const ctx = canvas.getContext('2d');
     const reduced = () => opts.reducedMotion && opts.reducedMotion();
+    const pointers = new AbortController();
+    const pointerOptions = { signal: pointers.signal };
 
     let labels = [];
     let size = 0;
@@ -943,11 +1067,14 @@ try {
     let lastKickAt = -1e9;
     let kickDir = 1;
     let raf = 0;
+    let needleRaf = 0;
+    let finishAnimation = null;
+    let destroyed = false;
     let drag = null;
 
     /* ---------- 그리기 ---------- */
     function draw() {
-      if (!size) return;
+      if (destroyed || !size) return;
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       const px = Math.round(size * dpr);
       if (canvas.width !== px) { canvas.width = px; canvas.height = px; }
@@ -1129,7 +1256,7 @@ try {
       return new Promise((resolve) => {
         const start = performance.now();
         const total = to - from;
-        cancelAnimationFrame(raf);
+        finishAnimation = resolve;
         function frame(now) {
           const x = Math.min(1, (now - start) / duration);
           const e = 1 - Math.pow(1 - x, power);
@@ -1139,8 +1266,9 @@ try {
           if (x < 1) {
             raf = requestAnimationFrame(frame);
           } else {
-            settleNeedle(dir);
-            resolve();
+            raf = 0;
+            finishAnimation = null;
+            resolve(true);
           }
         }
         raf = requestAnimationFrame(frame);
@@ -1149,13 +1277,18 @@ try {
 
     function settleNeedle(dir) {
       if (!needle) return;
+      cancelAnimationFrame(needleRaf);
       const startAt = performance.now();
       function loop(now) {
         watchTicks(now, dir);
-        if (now - startAt < 320) requestAnimationFrame(loop);
-        else needle.style.setProperty('--tilt', '0deg');
+        if (now - startAt < 320) {
+          needleRaf = requestAnimationFrame(loop);
+        } else {
+          needleRaf = 0;
+          needle.style.setProperty('--tilt', '0deg');
+        }
       }
-      requestAnimationFrame(loop);
+      needleRaf = requestAnimationFrame(loop);
     }
 
     // index 칸이 바늘 앞에 오도록 하는 마지막 각도
@@ -1173,17 +1306,20 @@ try {
     /**
      * 정해 둔 칸(index)에서 멈추도록 돌린다.
      * seconds: 버튼으로 돌릴 때 걸리는 시간 / velocity: 손으로 휙 돌렸을 때의 각속도(도/초)
+     * 끝까지 돌았으면 true, 중간에 돌림판을 닫았으면 false를 돌려준다.
      */
     async function spin(o) {
-      if (spinning || !labels.length) return;
+      if (destroyed || spinning || !labels.length) return false;
       spinning = true;
+      cancelAnimationFrame(needleRaf);
       highlight = -1;
       draw();
       const dir = o.velocity ? Math.sign(o.velocity) || 1 : 1;
       try {
+        let finished;
         if (reduced()) {
           const to = targetFor(o.index, angle, dir, 1);
-          await animate(angle, to, 900, 3, dir);
+          finished = await animate(angle, to, 900, 3, dir);
         } else if (o.velocity) {
           const v = Math.min(Math.abs(o.velocity), 2600);
           const T = Math.min(8, Math.max(2.6, 1.8 + v / 520));
@@ -1193,19 +1329,36 @@ try {
           let p = (v * T) / Math.abs(to - angle);
           if (p < 1.8) { turns = Math.max(1, turns - 1); to = targetFor(o.index, angle, dir, turns); p = (v * T) / Math.abs(to - angle); }
           p = Math.min(4.5, Math.max(1.8, p));
-          await animate(angle, to, T * 1000, p, dir);
+          finished = await animate(angle, to, T * 1000, p, dir);
         } else {
           const seconds = o.seconds || 5;
           const turns = Math.max(2, Math.round(seconds * 1.15));
           // 살짝 뒤로 젖혔다가 출발
           const back = angle - 7;
-          await animate(angle, back, 170, 2, -1);
+          if (!await animate(angle, back, 170, 2, -1) || destroyed) return false;
           const to = targetFor(o.index, angle, 1, turns);
-          await animate(angle, to, seconds * 1000, 3.2, 1);
+          finished = await animate(angle, to, seconds * 1000, 3.2, 1);
         }
+        if (!finished || destroyed) return false;
+        settleNeedle(dir);
+        return true;
       } finally {
         spinning = false;
       }
+    }
+
+    function destroy() {
+      destroyed = true;
+      pointers.abort();
+      cancelAnimationFrame(raf);
+      cancelAnimationFrame(needleRaf);
+      if (finishAnimation) {
+        finishAnimation(false);
+        finishAnimation = null;
+      }
+      if (drag && wrap.hasPointerCapture(drag.id)) wrap.releasePointerCapture(drag.id);
+      drag = null;
+      wrap.classList.remove('is-dragging');
     }
 
     /* ---------- 손으로 돌리기 ---------- */
@@ -1220,12 +1373,13 @@ try {
       const cx = r.left + r.width / 2;
       const cy = r.top + r.height / 2;
       if (Math.hypot(e.clientX - cx, e.clientY - cy) > r.width / 2 + 6) return;
+      cancelAnimationFrame(needleRaf);
       drag = { id: e.pointerId, cx, cy, sx: e.clientX, sy: e.clientY, t0: performance.now(), moved: 0, samples: [] };
       drag.last = pointerAngle(e);
       drag.samples.push({ t: drag.t0, a: angle });
       if (opts.onGrab) opts.onGrab();
       try { wrap.setPointerCapture(e.pointerId); } catch (err) { /* 없음 */ }
-    });
+    }, pointerOptions);
 
     wrap.addEventListener('pointermove', (e) => {
       if (!drag || e.pointerId !== drag.id) return;
@@ -1244,7 +1398,7 @@ try {
       drag.samples.push({ t: now, a: angle });
       while (drag.samples.length > 2 && now - drag.samples[0].t > 110) drag.samples.shift();
       watchTicks(now, d >= 0 ? 1 : -1);
-    });
+    }, pointerOptions);
 
     function endDrag(e, cancelled) {
       if (!drag || e.pointerId !== drag.id) return;
@@ -1270,8 +1424,8 @@ try {
       }
       settleNeedle(1);
     }
-    wrap.addEventListener('pointerup', (e) => endDrag(e, false));
-    wrap.addEventListener('pointercancel', (e) => endDrag(e, true));
+    wrap.addEventListener('pointerup', (e) => endDrag(e, false), pointerOptions);
+    wrap.addEventListener('pointercancel', (e) => endDrag(e, true), pointerOptions);
 
     /* ---------- 바깥에 보이는 기능 ---------- */
     return {
@@ -1291,6 +1445,7 @@ try {
       },
       draw,
       spin,
+      destroy,
       highlight(i) { highlight = i; draw(); },
       clearHighlight() { if (highlight !== -1) { highlight = -1; draw(); } },
       get spinning() { return spinning; },
@@ -1359,24 +1514,48 @@ try {
     dlg.addEventListener('click', (e) => { if (e.target === dlg) dlg.close('cancel'); });
   }
 
-  /** 확인 창: await CD.confirm({ title, body, ok, cancel, danger }) */
+  /** 확인 창. beforeOk가 있으면 확인 전에 누를 단추를 함께 보여 준다. */
   function confirm(o) {
     const dlg = document.getElementById('confirmDlg');
+    if (dlg.open) return Promise.resolve(false);
     dlg.querySelector('h2').textContent = o.title || '확인';
-    const body = dlg.querySelector('.dlg-body p');
+    const body = dlg.querySelector('.lead-text');
     body.textContent = o.body || '';
     const okBtn = dlg.querySelector('[data-ok]');
     const cancelBtn = dlg.querySelector('[data-cancel]');
     okBtn.textContent = o.ok || '확인';
     cancelBtn.textContent = o.cancel || '취소';
     okBtn.classList.toggle('danger', !!o.danger);
+    okBtn.disabled = !!(o.beforeOk && o.beforeOk.required);
+    const beforeBtn = o.beforeOk && btn(o.beforeOk.label, () => {
+      if (o.beforeOk.run() !== false && !dlg.hasAttribute('data-stale')) okBtn.disabled = false;
+    }, 'quiet', { data: { formWrite: '' } });
+    if (beforeBtn) cancelBtn.before(beforeBtn);
+    dlg.returnValue = 'cancel';
     return new Promise((resolve) => {
-      const done = (v) => { dlg.close(); resolve(v); };
-      okBtn.onclick = () => done(true);
-      cancelBtn.onclick = () => done(false);
-      dlg.oncancel = (e) => { e.preventDefault(); done(false); };
+      dlg.addEventListener('close', () => {
+        if (beforeBtn) beforeBtn.remove();
+        dlg.querySelector('[data-external-warning]')?.remove();
+        dlg.removeAttribute('data-stale');
+        resolve(dlg.returnValue === 'ok');
+      }, { once: true });
+      okBtn.onclick = () => dlg.close('ok');
+      cancelBtn.onclick = () => dlg.close('cancel');
       dlg.showModal();
       cancelBtn.focus();
+    });
+  }
+
+  function warnExternalChange() {
+    document.querySelectorAll('dialog[open]:not([data-stale])').forEach((dlg) => {
+      dlg.setAttribute('data-stale', '');
+      dlg.querySelectorAll('[data-ok], button[type="submit"], [data-form-write]').forEach((b) => { b.disabled = true; });
+      dlg.querySelector('.dlg-body').prepend(h('p', {
+        class: 'help', role: 'alert', data: { externalWarning: '' },
+        text: dlg.id === 'formDlg'
+          ? '다른 탭에서 자료가 바뀌었어요. 적던 내용을 복사해 두고 창을 닫아 주세요. 다시 열면 바뀐 자료를 볼 수 있어요.'
+          : '다른 탭에서 자료가 바뀌었어요. 창을 닫고 바뀐 자료를 확인해 주세요.',
+      }));
     });
   }
 
@@ -1388,12 +1567,15 @@ try {
   function form(o) {
     const dlg = document.getElementById('formDlg');
     const body = dlg.querySelector('.dlg-body');
+    dlg.removeAttribute('data-stale');
     dlg.querySelector('h2').textContent = o.title || '';
     body.replaceChildren();
     const f = h('form', { class: 'form', novalidate: true });
     const controls = {};
     (o.fields || []).forEach((fd, i) => {
       const id = 'f-' + fd.name + '-' + i;
+      const group = fd.type === 'checks' || fd.type === 'seg';
+      const labelId = id + '-label';
       let input;
       if (fd.type === 'textarea' || fd.type === 'lines') {
         input = h('textarea', { id, name: fd.name, rows: fd.rows || 5, placeholder: fd.placeholder || '' });
@@ -1404,12 +1586,12 @@ try {
       } else if (fd.type === 'checks') {
         // 여러 개 고르기: 학생 배정 같은 곳에 쓴다
         const picked = new Set((fd.value || []).map(String));
-        input = h('div', { class: 'check-grid' + (fd.wideItems ? ' is-wide' : ''), role: 'group', aria: { label: fd.label } },
+        input = h('div', { class: 'check-grid' + (fd.wideItems ? ' is-wide' : ''), role: 'group', aria: { labelledby: labelId } },
           (fd.options || []).map((op) => h('label', { class: 'check-item' },
             h('input', { type: 'checkbox', name: fd.name, value: op.value, checked: picked.has(String(op.value)) }),
             h('span', { text: op.label }))));
       } else if (fd.type === 'seg') {
-        input = h('div', { class: 'seg', role: 'radiogroup', aria: { label: fd.label } },
+        input = h('div', { class: 'seg', role: 'radiogroup', aria: { labelledby: labelId } },
           (fd.options || []).map((op) => h('label', null,
             h('input', { type: 'radio', name: fd.name, value: op.value, checked: String(fd.value) === String(op.value) }),
             h('span', { text: op.label }))));
@@ -1425,11 +1607,11 @@ try {
         }
       }
       controls[fd.name] = { fd, input };
-      const lab = fd.type === 'seg' ? h('span', { class: 'field-label', text: fd.label }) : h('label', { for: id, text: fd.label });
+      const lab = group ? h('span', { id: labelId, class: 'field-label', text: fd.label }) : h('label', { for: id, text: fd.label });
       f.append(h('div', { class: 'field' + (fd.wide ? ' wide' : '') }, lab, input, fd.hint ? h('p', { class: 'help small', text: fd.hint }) : null));
     });
     const err = h('p', { class: 'form-error', role: 'alert', hidden: true });
-    const extras = (o.extra || []).map((x) => h('button', { type: 'button', class: 'btn' + (x.danger ? ' danger' : ''), text: x.label, on: { click: () => { dlg.close(); x.fn(); } } }));
+    const extras = (o.extra || []).map((x) => h('button', { type: 'button', class: 'btn' + (x.danger ? ' danger' : ''), text: x.label, data: { formWrite: '' }, on: { click: () => { dlg.close(); x.fn(); } } }));
     const actions = h('div', { class: 'row-btns end' },
       extras.length ? h('span', { class: 'push-left' }, extras) : null,
       h('button', { type: 'button', class: 'btn', text: '취소', on: { click: () => dlg.close() } }),
@@ -1437,6 +1619,7 @@ try {
     f.append(err, actions);
     f.addEventListener('submit', (e) => {
       e.preventDefault();
+      if (dlg.hasAttribute('data-stale')) return;
       const values = {};
       for (const [name, { fd, input }] of Object.entries(controls)) {
         let v;
@@ -1446,8 +1629,8 @@ try {
         else v = input.value;
         if (fd.type === 'lines') v = v.split(/\r?\n/).map((t) => t.trim()).filter(Boolean);
         else if (fd.type === 'number') v = v === '' ? '' : Number(v);
-        else if (typeof v === 'string') v = v.trim();
-        if (fd.required && (v === '' || (Array.isArray(v) && !v.length))) {
+        else if (typeof v === 'string' && fd.trim !== false) v = v.trim();
+        if (fd.required && ((typeof v === 'string' && !v.trim()) || (Array.isArray(v) && !v.length))) {
           err.textContent = fd.label + ' 칸을 채워 주세요.';
           err.hidden = false;
           (input.focus ? input : f).focus();
@@ -1464,6 +1647,41 @@ try {
     const first = f.querySelector('input:not([type="radio"]), textarea, select');
     if (first) { first.focus(); if (first.select && first.type !== 'date' && first.type !== 'time') first.select(); }
   }
+
+  /* ---------- 개인정보 가리개 ---------- */
+  const IDLE = 5 * 60 * 1000;
+  let privateView = '';
+  let lastActivity = 0;
+  ['pointerdown', 'keydown'].forEach((type) => document.addEventListener(type, () => {
+    if (privateView) lastActivity = Date.now();
+  }, true));
+
+  const privacy = {
+    isOpen(id) { return privateView === id && !document.body.classList.contains('big'); },
+    open(id) { privateView = id; lastActivity = Date.now(); },
+    close() {
+      const wasOpen = !!privateView;
+      privateView = '';
+      return wasOpen;
+    },
+    tick() {
+      if (privateView && Date.now() - lastActivity >= IDLE && !document.querySelector('dialog[open]')) {
+        privacy.close();
+        CD.refresh();
+      }
+    },
+    curtain(root, id, title, heading = '학생 개인 기록이라 가려 두었어요', action = '기록 보기') {
+      root.append(page(title, [], h('div', { class: 'curtain' },
+        h('p', { class: 'empty-title', text: heading }),
+        h('p', { class: 'help', text: '교실 TV에 그대로 뜨지 않게 들어올 때마다 한 번 더 눌러야 보여요. 5분 동안 아무것도 누르지 않으면 다시 가려져요. 학생들이 화면을 보지 않을 때 열어 주세요.' }),
+        btn(action, () => {
+          if (document.body.classList.contains('big')) CD.setBig(false);
+          privacy.open(id);
+          CD.refresh();
+        }, 'primary big'))));
+    },
+    hideButton() { return btn('가리기', () => { privacy.close(); CD.refresh(); }, 'quiet'); },
+  };
 
   /* ---------- 도장 체크판 ----------
    * 학생 이름 칸을 누르면 빨간 도장이 찍히고 다시 누르면 지워진다. 모든 체크 화면이 같은 손동작을 쓴다.
@@ -1518,7 +1736,7 @@ try {
     return h('div', { class: 'empty' }, h('p', { class: 'empty-title', text: title }), text ? h('p', { text }) : null, action || null);
   }
 
-  CD.ui = { toast, initToast, announce, confirm, form, board, count, doneStamp, page, btn, empty, closeOnBackdrop };
+  CD.ui = { toast, initToast, announce, confirm, form, warnExternalChange, privacy, board, count, doneStamp, page, btn, empty, closeOnBackdrop };
 })(window.CD = window.CD || {});
 } catch (e) { setTimeout(() => { throw e; }); }
 
@@ -1544,12 +1762,10 @@ try {
   const DAY = 86400000;
   const supported = typeof window.showSaveFilePicker === 'function' && typeof window.showOpenFilePicker === 'function';
 
-  let handle = null;  // FileSystemFileHandle
-  let perm = null;    // 'granted' | 'prompt' | 'denied'
-  let lastAt = 0;     // 마지막으로 자동 백업 파일에 쓴 때
-  let failed = '';    // 마지막으로 쓰지 못한 까닭(오류 이름)
+  let connection = null;
   let timer = 0;
   const listeners = new Set();
+  const mobile = matchMedia('(max-width: 860px)');
 
   function emit() {
     renderBar();
@@ -1567,45 +1783,77 @@ try {
   }
   async function idb(mode, fn) {
     const db = await openDb();
-    return new Promise((resolve, reject) => {
-      const tx = db.transaction(OS, mode);
-      const req = fn(tx.objectStore(OS));
-      tx.oncomplete = () => { db.close(); resolve(req && req.result); };
-      tx.onerror = () => { db.close(); reject(tx.error); };
-    });
+    try {
+      return await new Promise((resolve, reject) => {
+        const tx = db.transaction(OS, mode);
+        const req = fn(tx.objectStore(OS));
+        tx.oncomplete = () => resolve(req && req.result);
+        tx.onabort = () => reject(tx.error);
+      });
+    } finally { db.close(); }
   }
   async function remember() {
     try {
-      if (handle) await idb('readwrite', (os) => os.put({ handle, lastAt }, KEY));
-      else await idb('readwrite', (os) => os.delete(KEY));
+      await idb('readwrite', (os) => {
+        if (!connection) return os.delete(KEY);
+        const { handle, lastAt, replaceId } = connection;
+        return os.put({ handle, lastAt, replaceId }, KEY);
+      });
     } catch (e) { /* 손잡이를 담지 못하면 이번 창에서만 자동 백업을 쓴다 */ }
   }
 
   /* ---------- 파일에 쓰기 ---------- */
-  async function write() {
+  function disconnect() {
     clearTimeout(timer);
     timer = 0;
-    if (!handle || perm !== 'granted') return false;
+    connection = null;
+  }
+  function connect(handle, perm, lastAt = 0) {
+    disconnect();
+    connection = { handle, perm, lastAt, failed: '', replaceId: store.state.meta.replaceId };
+    return connection;
+  }
+  function write() {
+    clearTimeout(timer);
+    timer = 0;
+    const current = connection;
+    if (!current || current.perm !== 'granted') return Promise.resolve(false);
+    current.writing = (current.writing || Promise.resolve()).then(() => writeFile(current));
+    return current.writing;
+  }
+  async function writeFile(current) {
+    const isCurrent = () => connection === current && current.replaceId === store.state.meta.replaceId && !store.hasPendingExternal;
+    if (!isCurrent() || current.perm !== 'granted') return false;
+    const state = store.state;
+    const updatedAt = state.meta.updatedAt;
+    let writable;
     try {
-      const w = await handle.createWritable();
-      await w.write(store.exportText());
-      await w.close();
-      lastAt = Date.now();
-      failed = '';
-      store.markBackedUp();
+      const text = store.exportText();
+      writable = await current.handle.createWritable();
+      if (!isCurrent()) { await writable.abort(); return false; }
+      await writable.write(text);
+      if (!isCurrent()) { await writable.abort(); return false; }
+      await writable.close();
+      if (!isCurrent()) return false;
+      current.lastAt = Date.now();
+      current.failed = '';
+      if (store.state === state && state.meta.updatedAt === updatedAt) store.markBackedUp();
       remember();
       emit();
       return true;
     } catch (e) {
-      failed = (e && e.name) || 'Error';
-      if (failed === 'NotAllowedError' || failed === 'SecurityError') perm = 'prompt';
-      emit();
+      if (isCurrent()) {
+        current.failed = (e && e.name) || 'Error';
+        if (current.failed === 'NotAllowedError' || current.failed === 'SecurityError') current.perm = 'prompt';
+        emit();
+      }
+      if (writable) { try { await writable.abort(); } catch (err) { /* 이미 닫힌 파일 */ } }
       return false;
     }
   }
   /** 자료가 바뀌면 3초 모았다가 쓴다 */
   function schedule() {
-    if (!handle || perm !== 'granted') return;
+    if (!connection || connection.perm !== 'granted') return;
     clearTimeout(timer);
     timer = setTimeout(write, 3000);
   }
@@ -1614,14 +1862,21 @@ try {
   const canceled = (e) => e && (e.name === 'AbortError');
 
   async function create() {
+    const replaceId = store.state.meta.replaceId;
+    let handle;
     try {
       handle = await window.showSaveFilePicker({ suggestedName: '학급대시보드-자동백업.json', types: TYPES });
     } catch (e) {
       if (!canceled(e)) CD.ui.toast('파일을 정하지 못했어요. 다시 해 주세요.');
       return;
     }
-    perm = 'granted';
+    if (replaceId !== store.state.meta.replaceId || store.hasPendingExternal) {
+      CD.ui.toast('다른 탭에서 학급 자료가 바뀌었어요. 자동 백업 파일을 다시 정해 주세요.');
+      return;
+    }
+    const current = connect(handle, 'granted');
     const ok = await write();
+    if (connection !== current) return;
     await remember();
     emit();
     CD.ui.toast(ok ? '‘' + handle.name + '’에 저장했어요. 앞으로 바뀌는 내용도 이 파일에 저절로 저장해요.' : '파일에 쓰지 못했어요. 다른 폴더를 골라 주세요.');
@@ -1635,26 +1890,29 @@ try {
       if (!canceled(e)) CD.ui.toast('파일을 열지 못했어요. 다시 해 주세요.');
       return;
     }
-    const file = await h2.getFile();
-    if (file.size > 10 * 1024 * 1024) { CD.ui.toast('파일이 너무 커요. 이 대시보드의 백업 파일을 골라 주세요.'); return; }
-    const text = await file.text();
+    let text;
+    try {
+      const file = await h2.getFile();
+      if (file.size > 10 * 1024 * 1024) { CD.ui.toast('파일이 너무 커요. 이 대시보드의 백업 파일을 골라 주세요.'); return; }
+      text = await file.text();
+    } catch (e) { CD.ui.toast('파일을 읽지 못했어요. 파일이 어디에 있는지 확인해 주세요.'); return; }
     const next = store.parseBackup(text);
     if (!next) { CD.ui.toast('학급 대시보드 백업 파일이 아니에요. 다른 파일을 골라 주세요.'); return; }
     let when = '';
     try { const t = new Date(JSON.parse(text).exportedAt); if (!isNaN(t)) when = CD.date.shortDate(CD.date.iso(t)) + ' ' + String(t.getHours()).padStart(2, '0') + ':' + String(t.getMinutes()).padStart(2, '0'); } catch (e) { /* 날짜 없음 */ }
     const ok = await CD.ui.confirm({
       title: '자동 백업 파일 불러와 이어 쓰기',
-      body: '‘' + next.profile.title + '’ 자료(학생 ' + next.students.length + '명' + (when ? ', ' + when + '에 저장' : '') + ')로 바꿀까요? 앞으로 바뀌는 내용은 이 파일에 이어서 저장해요. 지금 이 컴퓨터에 있는 자료는 파일 내용으로 바뀌어요.',
+      body: '‘' + next.profile.title + '’ 자료(학생 ' + next.students.length + '명' + (when ? ', ' + when + '에 저장' : '') + ')로 바꿀까요? 바꾸기 전 자료는 설정에서 되돌릴 수 있어요. 앞으로 바뀌는 내용은 지금 고른 파일에 이어서 저장해요.',
       ok: '불러와 이어 쓰기',
       danger: true,
     });
     if (!ok) return;
+    const before = store.state;
     let p = 'prompt';
     try { p = await h2.requestPermission({ mode: 'readwrite' }); } catch (e) { p = 'prompt'; }
-    store.replace(next);
-    handle = h2;
-    perm = p;
-    lastAt = Date.now();
+    if (store.state !== before) { CD.ui.toast('다른 탭에서 자료가 바뀌었어요. 다시 불러와 주세요.'); return; }
+    if (!store.replace(next, 'auto-restore')) { CD.ui.toast('바로 전 자료를 남기고 바꾸지 못했어요. 이 브라우저의 저장 공간을 확인해 주세요.'); return; }
+    connect(h2, p, Date.now());
     store.markBackedUp();
     await remember();
     emit();
@@ -1663,9 +1921,11 @@ try {
   }
 
   async function resume() {
-    if (!handle) return;
-    try { perm = await handle.requestPermission({ mode: 'readwrite' }); } catch (e) { perm = 'prompt'; }
-    if (perm === 'granted') {
+    const current = connection;
+    if (!current) return;
+    try { current.perm = await current.handle.requestPermission({ mode: 'readwrite' }); } catch (e) { current.perm = 'prompt'; }
+    if (current !== connection) return;
+    if (current.perm === 'granted') {
       const ok = await write();
       CD.ui.toast(ok ? '자동 백업을 이어서 해요.' : '파일에 쓰지 못했어요. 설정에서 자동 백업 파일을 다시 정해 주세요.');
     } else {
@@ -1675,80 +1935,114 @@ try {
   }
 
   async function stop() {
-    clearTimeout(timer);
-    handle = null;
-    perm = null;
-    failed = '';
+    disconnect();
     await remember();
     emit();
     CD.ui.toast('자동 백업을 멈췄어요. 파일은 그 자리에 그대로 있어요.');
   }
 
-  function saveNow() {
-    if (handle && perm === 'granted') return write();
-    CD.download(store.backupName(), store.exportText(), 'application/json');
+  function download() {
+    try { CD.download(store.backupName(), store.exportText(), 'application/json'); }
+    catch (e) { CD.ui.toast('백업 파일을 내려받지 못했어요. 다시 해 주세요.'); return false; }
     store.markBackedUp();
     emit();
-    CD.ui.toast('백업 파일을 저장했어요. USB나 클라우드에 옮겨 두면 다른 컴퓨터에서도 되살릴 수 있어요.');
-    return Promise.resolve(true);
+    CD.ui.toast('백업 파일을 내려받기 시작했어요. 다운로드한 파일은 안전한 곳에 두세요.');
+    return true;
   }
 
   function status() {
+    const { handle, perm, lastAt = 0, failed = '' } = connection || {};
     return { supported, active: !!handle && perm === 'granted', paused: !!handle && perm !== 'granted', name: handle ? handle.name : '', lastAt, failed };
   }
 
-  /* ---------- 백업 알림 띠 (크게 보기에서는 숨는다) ---------- */
+  /* ---------- 백업 알림 띠 ---------- */
   function nudge() {
     const s = store.state;
-    if (!s || s.meta.sample || !s.students.length) return null;
-    if (handle && perm !== 'granted') return { kind: 'paused' };
-    if (handle && perm === 'granted' && !failed) return null;
+    if (!s) return null;
+    if (connection) return connection.perm !== 'granted' ? { kind: 'paused' } : null;
+    if (s.meta.sample ? !s.meta.edited : !s.meta.edited && !s.students.length) return null;
     const last = s.meta.lastBackupAt;
     if (last) {
       const days = Math.floor((Date.now() - last) / DAY);
       return days >= 7 ? { kind: 'old', days } : null;
     }
+    if (s.meta.sample) return { kind: 'sample-edited' };
     return Date.now() - (s.meta.createdAt || Date.now()) >= 3 * DAY ? { kind: 'never' } : null;
   }
+  let barMessage = '';
   function renderBar() {
     const bar = document.getElementById('backupBar');
     if (!bar) return;
+    const localFailed = !store.canSave;
+    const autoFailed = !!(connection && connection.failed);
+    const recovered = store.recoveredUnreadable;
+    const urgent = localFailed || autoFailed || recovered;
     const n = nudge();
-    bar.hidden = !n;
-    if (!n) { bar.replaceChildren(); return; }
-    const btn = (text, fn) => h('button', { type: 'button', class: 'text-btn', text, on: { click: fn } });
-    if (n.kind === 'paused') {
-      bar.replaceChildren(
-        h('p', { text: '자동 백업이 멈춰 있어요. 브라우저를 다시 켜면 한 번 허락해야 이어서 저장해요.' }),
-        btn('이어서 저장하기', resume));
-      return;
+    bar.hidden = !urgent && !n;
+    bar.style.display = urgent ? 'flex' : '';
+    bar.style.position = urgent ? 'sticky' : '';
+    bar.style.top = urgent ? document.querySelector('.topbar').offsetHeight + 'px' : '';
+    bar.style.zIndex = urgent ? '10' : '';
+
+    const btn = (text, fn) => h('button', { type: 'button', class: 'text-btn teacher-only', text, on: { click: fn } });
+    const settings = () => CD.go('settings');
+    let message = '';
+    let actions;
+    if (urgent) {
+      message = [
+        localFailed && '이 브라우저에 저장하지 못하고 있어요. 지금 자료를 백업 파일로 남겨 두세요.',
+        autoFailed && '자동 백업 파일에 쓰지 못했어요.',
+        recovered && '전에 저장한 자료를 읽지 못해서 처음에 예시를 열었어요. 설정에서 읽지 못한 자료를 확인할 수 있어요.',
+      ].filter(Boolean).join(' ');
+      actions = () => [localFailed || autoFailed ? btn('백업 파일 저장', download) : null,
+        recovered ? btn('읽지 못한 자료 보기', settings) : autoFailed ? btn('자동 백업 설정', settings) : null];
+    } else if (n && n.kind === 'paused') {
+      message = '자동 백업이 멈춰 있어요. 쓰기를 허락하면 이어서 저장해요.';
+      actions = () => [btn('이어서 저장하기', resume)];
+    } else if (n) {
+      message = n.kind === 'old' ? '백업한 지 ' + n.days + '일 지났어요.'
+        : n.kind === 'sample-edited' ? '예시를 고치거나 새로 적은 내용이 있어요. 백업 파일로 남겨 두세요.'
+        : '아직 백업 파일을 한 번도 저장하지 않았어요.';
+      actions = () => [btn('백업 파일 저장', download), supported ? btn('자동 백업 켜기', settings) : null];
     }
-    bar.replaceChildren(...[
-      h('p', { text: n.kind === 'never' ? '아직 백업 파일을 한 번도 저장하지 않았어요.' : '백업한 지 ' + n.days + '일 지났어요.' }),
-      btn('백업 파일 저장', saveNow),
-      supported ? btn('자동 백업 켜기', () => CD.go('settings')) : null,
-    ].filter(Boolean));
+    if (message === barMessage) return;
+    barMessage = message;
+    bar.replaceChildren(...(message ? [h('p', { text: message }), ...actions().filter(Boolean)] : []));
   }
 
   async function init() {
     if (supported) {
       try {
         const v = await idb('readonly', (os) => os.get(KEY));
-        if (v && v.handle) { handle = v.handle; lastAt = v.lastAt || 0; }
+        if (v && v.handle && !connection && (v.replaceId || '') === store.state.meta.replaceId) {
+          const current = connect(v.handle, 'prompt', v.lastAt);
+          try { current.perm = await v.handle.queryPermission({ mode: 'readwrite' }); } catch (e) { /* 다시 허락해야 함 */ }
+        }
       } catch (e) { /* IndexedDB를 못 쓰면 자동 백업도 이번 창에서만 */ }
-      if (handle) {
-        try { perm = await handle.queryPermission({ mode: 'readwrite' }); } catch (e) { perm = 'prompt'; }
-      }
     }
     emit();
   }
 
-  store.onChange((s, why) => { if (why !== 'external') schedule(); });
+  store.onChange((s, why, incoming) => {
+    if (why === 'replace') {
+      disconnect();
+      if (supported) remember();
+      emit();
+      return;
+    }
+    if (connection && connection.replaceId !== (incoming || s).meta.replaceId) {
+      disconnect();
+      emit();
+    }
+    if (why === 'edit') schedule();
+    renderBar();
+  });
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && timer) write(); });
+  mobile.addEventListener('change', renderBar);
   // 날짜가 지나면 알림 띠를 다시 따진다
   setInterval(renderBar, 10 * 60 * 1000);
 
-  CD.backupFile = { supported, init, create, openAndContinue, resume, stop, saveNow, status, renderBar, onChange(fn) { listeners.add(fn); return () => listeners.delete(fn); } };
+  CD.backupFile = { supported, init, create, openAndContinue, resume, stop, saveNow: write, download, status, renderBar, onChange(fn) { listeners.add(fn); return () => listeners.delete(fn); } };
 })(window.CD = window.CD || {});
 } catch (e) { setTimeout(() => { throw e; }); }
 
@@ -2073,6 +2367,8 @@ try {
 
   // 목차 묶음: 같은 묶음끼리 붙이고 묶음 사이에 틈을 둔다
   const GROUPS = ['day', 'check', 'manage', 'play'];
+  const DAILY_BADGES = new Set(['attendance', 'reading', 'roles']);
+  const mobile = matchMedia('(max-width: 860px)');
 
   let current = null;
   let els = {};
@@ -2092,6 +2388,8 @@ try {
   /* ---------- 목차 ---------- */
   function renderNav() {
     const s = store.state;
+    const focusedId = els.nav.contains(document.activeElement) ? document.activeElement.dataset.id : '';
+    const noClass = CD.dayPlan(s.timetable, CD.date.iso()).off;
     els.title.textContent = s.profile.title || '우리 반';
     els.topTitle.textContent = s.profile.title || '우리 반';
     els.year.textContent = [s.profile.year, '학급 대시보드'].filter(Boolean).join(' · ');
@@ -2101,7 +2399,7 @@ try {
     for (const m of list) {
       if (lastGroup && m.group !== lastGroup) frag.append(h('li', { class: 'nav-gap', aria: { hidden: 'true' } }));
       lastGroup = m.group;
-      const badge = m.badge ? m.badge(s) : '';
+      const badge = m.badge && !(noClass && DAILY_BADGES.has(m.id)) ? m.badge(s) : '';
       const a = h('a', { href: '#/' + m.id, class: 'nav-link', data: { id: m.id } },
         h('span', { class: 'nav-label', text: m.title }),
         badge ? h('span', { class: 'nav-badge num', text: String(badge) }) : null);
@@ -2109,8 +2407,26 @@ try {
       frag.append(h('li', null, a));
     }
     els.nav.replaceChildren(frag);
+    if (focusedId) els.nav.querySelector('[data-id="' + focusedId + '"]')?.focus({ preventScroll: true });
     els.settingsLink.toggleAttribute('aria-current', !!(current && current.id === 'settings'));
     if (current && current.id === 'settings') els.settingsLink.setAttribute('aria-current', 'page');
+  }
+
+  function setNavOpen(open) {
+    const big = document.body.classList.contains('big');
+    const active = open && mobile.matches && !big;
+    const wasOpen = document.body.classList.contains('nav-open');
+    document.body.classList.toggle('nav-open', active);
+    els.menuBtn.setAttribute('aria-expanded', String(active));
+    els.menuBtn.setAttribute('aria-label', active ? '목차 닫기' : '목차 열기');
+    els.rail.inert = big || (mobile.matches && !active);
+    els.mainCol.inert = active;
+    els.topbar.inert = active;
+    if (active && !wasOpen) (els.rail.querySelector('[aria-current="page"]') || els.settingsLink).focus({ preventScroll: true });
+  }
+  function closeNav(focus) {
+    setNavOpen(false);
+    focus.focus({ preventScroll: true });
   }
 
   /* ---------- 본문 ---------- */
@@ -2119,6 +2435,8 @@ try {
     let mod = CD.modules.get(id);
     if (!mod || !CD.modules.enabled(mod)) mod = CD.modules.get('home');
     const changed = current !== mod;
+    const focusMain = changed && (els.rail.contains(document.activeElement) || document.body.classList.contains('nav-open'));
+    if (changed) CD.ui.privacy.close();
     if (current && current.leave) current.leave(changed);
     current = mod;
     const root = h('div', { class: 'view view-' + mod.id });
@@ -2130,29 +2448,64 @@ try {
     if (CD.backupFile) CD.backupFile.renderBar();
     if (changed) {
       els.main.scrollTop = 0;
-      document.body.classList.remove('nav-open');
-      const h1 = root.querySelector('h1');
-      if (h1 && document.activeElement && document.activeElement.closest('.rail')) { h1.tabIndex = -1; h1.focus({ preventScroll: true }); }
+      if (focusMain) closeNav(els.main);
     }
   }
   CD.refresh = render;
 
   /* ---------- 예시 자료 안내 ---------- */
   function renderSampleBar() {
-    const on = store.state.meta.sample;
-    els.sampleBar.hidden = !on;
+    const { sample, edited } = store.state.meta;
+    els.sampleBar.hidden = !sample;
+    els.sampleBar.querySelector('p').textContent = edited
+      ? '예시를 고치거나 새로 적은 내용이 들어 있어요.'
+      : '지금 보이는 학생과 일정은 둘러보기용 예시예요.';
+  }
+  async function clearSample() {
+    const edited = store.state.meta.edited;
+    const ok = await CD.ui.confirm({
+      title: '예시 자료 지우기',
+      body: edited
+        ? '예시뿐 아니라 지금까지 적은 것도 지워져요. 남겨 둘 내용이 있으면 먼저 백업 파일을 받아 두세요.'
+        : '예시로 넣어 둔 학생, 시간표, 체크, 운영비를 모두 지우고 빈 대시보드에서 시작해요. 학습 사이트와 게임 문제도 함께 지워져요.',
+      beforeOk: edited ? { label: '백업 파일 저장', run: CD.backupFile.download } : null,
+      ok: '지우고 시작하기', danger: true,
+    });
+    if (!ok) return;
+    if (!store.clearSample()) { CD.ui.toast('바로 전 자료를 남기고 바꾸지 못했어요. 이 브라우저의 저장 공간을 확인해 주세요.'); return; }
+    const cleared = store.state;
+    go('students');
+    CD.ui.toast('빈 대시보드예요. 먼저 학생 명단을 넣어 주세요.', {
+      action: '되돌리기', fn: () => {
+        if (store.state !== cleared || !store.restorePrevious()) { CD.ui.toast('바로 전 자료로 되돌리지 못했어요. 설정에서 확인해 주세요.'); return; }
+        go('home');
+        CD.ui.toast('예시를 지우기 전 자료로 돌아왔어요.');
+      },
+    });
   }
 
   /* ---------- 크게 보기 (교실 TV) ---------- */
   function setBig(on) {
+    if (on === document.body.classList.contains('big')) return;
+    const focused = document.activeElement;
+    const lock = on && CD.ui.privacy.close();
+    const attendance = current && current.id === 'attendance';
+    if (on) {
+      CD.sheetPass = 0;
+      if (lock || attendance) document.querySelectorAll('dialog[open]').forEach((dlg) => dlg.close('cancel'));
+    }
     document.body.classList.toggle('big', on);
     els.bigBtn.textContent = on ? '작게 보기' : '크게 보기';
     els.bigExit.hidden = !on;
+    setNavOpen(false);
+    // 이름이나 사유를 그리는 화면만 바꾼다. 게임과 돌림판은 이어서 진행한다.
+    if (lock || attendance || (current && current.id === 'reading')) render();
+    else CD.backupFile.renderBar();
+    if (on && (els.rail.contains(focused) || focused.matches('.page-actions .teacher-only'))) els.bigExit.focus({ preventScroll: true });
+    if (!on && focused === els.bigExit) (mobile.matches ? els.menuBtn : els.bigBtn).focus({ preventScroll: true });
     const root = document.documentElement;
     if (on && root.requestFullscreen && !document.fullscreenElement) root.requestFullscreen().catch(() => {});
     if (!on && document.fullscreenElement && document.exitFullscreen) document.exitFullscreen().catch(() => {});
-    // 단추 글자(크게 보기/작게 보기)와 크기에 맞춘 배치를 다시 그린다
-    requestAnimationFrame(() => render());
   }
 
   /* ---------- 시작 ---------- */
@@ -2160,60 +2513,81 @@ try {
     store.load();
     CD.sound.setEnabledGetter(() => store.state.prefs.sound);
     CD.ui.initToast();
-    // 자동 백업 파일: 손잡이를 꺼내 허락 상태를 보고, 설정 화면이면 다시 그린다
-    if (CD.backupFile) {
-      CD.backupFile.onChange(() => { if (current && current.id === 'settings' && !document.querySelector('dialog[open]')) render(); });
-      CD.backupFile.init();
-    }
     els = {
       title: document.getElementById('railTitle'),
       topTitle: document.getElementById('topTitle'),
       year: document.getElementById('railYear'),
       nav: document.getElementById('navList'),
       main: document.getElementById('main'),
+      mainCol: document.querySelector('.main-col'),
+      topbar: document.querySelector('.topbar'),
+      rail: document.querySelector('.rail'),
+      menuBtn: document.getElementById('menuBtn'),
       settingsLink: document.getElementById('settingsLink'),
       bigBtn: document.getElementById('bigBtn'),
       bigExit: document.getElementById('bigExit'),
       sampleBar: document.getElementById('sampleBar'),
     };
-    ['confirmDlg', 'formDlg'].forEach((id) => CD.ui.closeOnBackdrop(document.getElementById(id)));
+    ['confirmDlg', 'formDlg'].forEach((id) => {
+      const dlg = document.getElementById(id);
+      CD.ui.closeOnBackdrop(dlg);
+      dlg.addEventListener('close', store.applyPendingExternal);
+    });
     document.querySelectorAll('dialog [data-close]').forEach((b) => b.addEventListener('click', () => b.closest('dialog').close()));
+    CD.backupFile.init();
 
     els.bigBtn.addEventListener('click', () => setBig(!document.body.classList.contains('big')));
     els.bigExit.addEventListener('click', () => setBig(false));
     document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement && document.body.classList.contains('big')) setBig(false); });
-    document.getElementById('menuBtn').addEventListener('click', () => {
-      const open = !document.body.classList.contains('nav-open');
-      document.body.classList.toggle('nav-open', open);
-      document.getElementById('menuBtn').setAttribute('aria-expanded', String(open));
+    els.rail.id = 'navDrawer';
+    els.menuBtn.setAttribute('aria-controls', els.rail.id);
+    els.menuBtn.addEventListener('click', () => {
+      if (document.body.classList.contains('nav-open')) closeNav(els.menuBtn);
+      else setNavOpen(true);
     });
-    document.getElementById('navScrim').addEventListener('click', () => document.body.classList.remove('nav-open'));
-    document.getElementById('clearSampleBtn').addEventListener('click', async () => {
-      const ok = await CD.ui.confirm({ title: '예시 자료 지우기', body: '예시로 넣어 둔 학생, 시간표, 체크, 운영비를 모두 지우고 빈 대시보드에서 시작해요. 학습 사이트와 게임 문제도 함께 지워져요.', ok: '지우고 시작하기', danger: true });
-      if (!ok) return;
-      store.clearSample();
-      go('students');
-      CD.ui.toast('빈 대시보드예요. 먼저 학생 명단을 넣어 주세요.');
+    document.getElementById('navScrim').addEventListener('click', () => closeNav(els.menuBtn));
+    els.rail.addEventListener('click', (e) => {
+      if (document.body.classList.contains('nav-open') && e.target.closest('a[href^="#/"]')) closeNav(els.main);
     });
+    mobile.addEventListener('change', () => {
+      const focusRail = els.rail.contains(document.activeElement);
+      setNavOpen(false);
+      if (focusRail && mobile.matches && !document.body.classList.contains('big')) els.menuBtn.focus({ preventScroll: true });
+    });
+    setNavOpen(false);
+    document.getElementById('clearSampleBtn').addEventListener('click', clearSample);
     document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && document.body.classList.contains('big') && !document.querySelector('dialog[open]')) setBig(false);
-      if (e.key === 'Escape' && document.body.classList.contains('nav-open')) document.body.classList.remove('nav-open');
+      if (document.querySelector('dialog[open]')) return;
+      if (e.key === 'Escape' && document.body.classList.contains('big')) setBig(false);
+      if (!document.body.classList.contains('nav-open')) return;
+      if (e.key === 'Escape') closeNav(els.menuBtn);
+      if (e.key === 'Tab') {
+        const links = els.rail.querySelectorAll('a[href], button:not([disabled])');
+        const first = links[0];
+        const last = links[links.length - 1];
+        if (document.activeElement === (e.shiftKey ? first : last)) {
+          e.preventDefault();
+          (e.shiftKey ? last : first).focus();
+        }
+      }
     });
 
-    store.onError(() => CD.ui.toast('이 브라우저에는 저장할 수 없어요. 설정에서 백업 파일로 저장해 두세요.'));
     store.onChange((s, why) => {
+      if (why === 'external-pending') CD.ui.warnExternalChange();
+      if (why === 'replace') CD.ui.privacy.close();
       if (why === 'external' || why === 'replace') render();
-      else renderNav();
+      if (why === 'edit') { renderNav(); renderSampleBar(); }
     });
 
     window.addEventListener('hashchange', render);
     render();
 
-    // 1분마다 시계와 지금 교시를 고친다
+    // 10초마다 시계와 지금 교시를 고친다
     let day = CD.date.iso();
     setInterval(() => {
       // 자정이 지나면 날짜가 바뀐 화면으로 다시 그린다
       if (CD.date.iso() !== day) { day = CD.date.iso(); render(); return; }
+      CD.ui.privacy.tick();
       if (current && current.tick) current.tick();
     }, 10000);
 
@@ -2300,7 +2674,7 @@ try {
   CD.nowInfo = nowInfo;
 
   /** 아직 확인할 것: 체크 기능에서 덜 끝난 것을 모은다 */
-  function todos(s) {
+  function todos(s, today, noClass) {
     const out = [];
     const kids = store.students();
     const total = kids.length;
@@ -2310,6 +2684,7 @@ try {
     const listItems = (key, kind, route, word) => {
       if (!store.isOn(key)) return;
       s[key]
+        .filter((it) => !it.archived)
         .map((it) => ({ it, done: count(it.done) }))
         .filter((x) => x.done < total)
         .sort((a, b) => (a.it.due || '9999') .localeCompare(b.it.due || '9999'))
@@ -2318,14 +2693,14 @@ try {
     // 미처 못 한 사람을 부르는 말은 각 체크 화면과 같게
     listItems('forms', '안내장', 'forms', '안 낸 사람');
     listItems('homework', '과제', 'homework', '못 낸 사람');
-    if (store.isOn('reading')) {
-      const log = s.reading.log[D.iso()] || {};
-      const away = CD.absentIds ? CD.absentIds() : new Set();
+    if (!noClass && store.isOn('reading')) {
+      const log = s.reading.log[today] || {};
+      const away = CD.absentIds ? CD.absentIds(today) : new Set();
       const here = kids.filter((k) => !away.has(k.id));
       if (here.length) out.push({ title: '아침독서', when: '오늘', done: here.filter((k) => log[k.id]).length, total: here.length, miss: here.filter((k) => !log[k.id]).map((k) => k.name), word: '안 읽은 사람', href: '#/reading' });
     }
-    if (store.isOn('roles') && s.roles.list.length) {
-      const log = s.roles.log[D.iso()] || {};
+    if (!noClass && store.isOn('roles') && s.roles.list.length) {
+      const log = s.roles.log[today] || {};
       const done = s.roles.list.filter((r) => log[r.id]).length;
       const miss = s.roles.list.filter((r) => !log[r.id]).map((r) => r.name);
       out.push({ title: '1인1역', when: '오늘', done, total: s.roles.list.length, miss, word: '남은 역할', href: '#/roles', unit: '개' });
@@ -2344,10 +2719,9 @@ try {
   /** 칠판 귀퉁이에 적던 재적·출석·결석. 사유는 TV에 띄우지 않는다 */
   function attCorner(today) {
     if (!store.isOn('attendance') || !CD.attendanceSummary || !store.students().length) return null;
-    if (['토', '일'].includes(D.weekday(today))) return null;
     const sum = CD.attendanceSummary(today);
     if (!sum.taken) return h('a', { class: 'att-corner is-todo', href: '#/attendance', text: '출결 확인 전' });
-    const n = (k) => (sum.by[k] || []).length;
+    const n = (k) => sum.by[k];
     const parts = ['재적 ' + sum.total, '출석 ' + sum.present, '결석 ' + n('absent')];
     [['late', '지각'], ['early', '조퇴'], ['partial', '결과']].forEach(([k, l]) => { if (n(k)) parts.push(l + ' ' + n(k)); });
     return h('a', { class: 'att-corner num', href: '#/attendance', aria: { label: '오늘 출결: ' + parts.join(', ') } }, parts.map((p) => h('span', { text: p })));
@@ -2370,7 +2744,7 @@ try {
     const top = h('header', { class: 'today-top' },
       h('div', null, h('h1', { class: 'today-date', text: D.longDate(today) }), store.isOn('timetable') ? refs.now : null),
       motto,
-      h('div', { class: 'today-side' }, refs.clock, attCorner(today)));
+      h('div', { class: 'today-side' }, refs.clock, info.off ? null : attCorner(today)));
 
     const left = h('div');
     const right = h('div');
@@ -2447,7 +2821,7 @@ try {
     }
 
     // 아직 확인할 것
-    const list = todos(s);
+    const list = todos(s, today, info.off);
     if (list.length || store.students().length === 0) {
       const sec = h('section', { class: 'section' }, h('div', { class: 'section-head' }, h('h2', { text: '아직 확인할 것' })));
       if (!store.students().length) {
@@ -2461,7 +2835,7 @@ try {
               h('span', { class: 't' }, t.title, t.kind ? h('span', { class: 'scope', text: t.kind }) : null),
               t.done < t.total ? h('span', { class: 'who', text: missText(t) }) : null),
             t.done >= t.total ? CD.ui.doneStamp('다 함') : CD.ui.count(t.done, t.total))))));
-        if (more > 0) sec.append(h('p', { class: 'help small', style: { 'padding-top': '0.5rem' }, text: '그 밖에 ' + more + '개가 더 남았어요. 목차의 숫자를 눌러 확인해요.' }));
+        if (more > 0) sec.append(h('p', { class: 'help small teacher-only', style: { 'padding-top': '0.5rem' }, text: '그 밖에 ' + more + '개가 더 남았어요. 목차의 숫자를 눌러 확인해요.' }));
       }
       right.append(sec);
     }
@@ -2539,6 +2913,7 @@ try {
   const D = CD.date;
   const store = CD.store;
   const SUBJECTS = ['국어', '수학', '사회', '과학', '영어', '도덕', '음악', '미술', '체육', '실과', '창체', '바른 생활', '슬기로운 생활', '즐거운 생활', '안전한 생활', '자율', '동아리', '봉사'];
+  let lastPeriod = '';
 
   function editCell(day, i) {
     const s = store.state;
@@ -2558,6 +2933,28 @@ try {
     return periods.map((p) => p.label + ' ' + (p.start || '') + (p.end ? '-' + p.end : '')).join('\n');
   }
 
+  function validTime(t) {
+    const [hour, minute] = t.split(':').map(Number);
+    return hour < 24 && minute < 60;
+  }
+
+  // 같은 교시는 줄을 옮겨도 따라간다. 이름을 고친 교시는 시각이나 같은 줄로 잇는다.
+  function periodIndexes(old, rows) {
+    const indexes = rows.map(() => -1);
+    const used = new Set();
+    const match = (same) => rows.forEach((r, i) => {
+      if (indexes[i] >= 0) return;
+      const j = old.findIndex((p, j) => !used.has(j) && same(r, p, i, j));
+      if (j >= 0) { indexes[i] = j; used.add(j); }
+    });
+    const sameTime = (r, p) => r.start === p.start && r.end === p.end;
+    match((r, p) => r.label === p.label && sameTime(r, p));
+    match((r, p) => r.label === p.label);
+    match(sameTime);
+    if (old.length === rows.length) match((r, p, i, j) => i === j);
+    return indexes;
+  }
+
   function editPeriods() {
     const s = store.state;
     CD.ui.form({
@@ -2569,23 +2966,26 @@ try {
       onSubmit(v) {
         const rows = [];
         const bad = [];
+        const badTime = [];
         v.lines.forEach((line, n) => {
           const m = line.match(/^(.+?)\s+(\d{1,2}:\d{2})\s*[-~–]\s*(\d{1,2}:\d{2})$/);
           if (!m) { bad.push(n + 1); return; }
+          if (!validTime(m[2]) || !validTime(m[3]) || D.minutes(m[2]) >= D.minutes(m[3])) { badTime.push(n + 1); return; }
           const pad = (t) => t.padStart(5, '0');
           rows.push({ label: m[1].trim().slice(0, 10), start: pad(m[2]), end: pad(m[3]), rest: /점심|쉬는|휴식|아침/.test(m[1]) });
         });
         if (bad.length) return bad.join(', ') + '번째 줄을 읽지 못했어요. "1교시 09:00-09:40"처럼 적어 주세요.';
+        if (badTime.length) return badTime.join(', ') + '번째 줄의 시각을 확인해 주세요. 00:00부터 23:59까지 적고 시작은 끝보다 빨라야 해요.';
         if (!rows.length) return '교시를 한 줄 이상 적어 주세요.';
-        // 이름이 같은 교시는 과목을 그대로 옮긴다
-        const old = s.timetable.periods;
+        const indexes = periodIndexes(s.timetable.periods, rows);
+        const move = (row) => indexes.map((i) => row[i] || '');
         const grid = {};
         s.timetable.days.forEach((d) => {
-          grid[d] = rows.map((r) => { const j = old.findIndex((p) => p.label === r.label); return j >= 0 ? (s.timetable.grid[d][j] || '') : ''; });
+          grid[d] = move(s.timetable.grid[d]);
         });
         const changes = {};
         for (const [day, c] of Object.entries(s.timetable.changes || {})) {
-          changes[day] = { off: c.off, note: c.note, row: rows.map((r) => { const j = old.findIndex((p) => p.label === r.label); return j >= 0 ? (c.row[j] || '') : ''; }) };
+          changes[day] = { ...c, row: move(c.row) };
         }
         s.timetable.periods = rows;
         s.timetable.grid = grid;
@@ -2688,29 +3088,47 @@ try {
       })));
   }
 
+  const periodKey = (info) => info.index + ':' + !!info.waiting;
+
   function render(root) {
-    const s = store.state;
-    const tt = s.timetable;
-    const todayWd = D.weekday(D.iso());
-    const info = CD.nowInfo ? CD.nowInfo(tt) : { index: -1 };
-    const head = h('tr', null, h('th', { class: 'rh' }), tt.days.map((d) => h('th', { class: d === todayWd ? 'today' : '', text: d + (d === todayWd ? ' (오늘)' : '') })));
+    const tt = store.state.timetable;
+    const today = D.iso();
+    const todayWd = D.weekday(today);
+    const todayChange = (tt.changes || {})[today];
+    const plan = CD.dayPlan(tt, today);
+    const days = todayChange && !tt.days.includes(todayWd) ? tt.days.concat(todayWd) : tt.days;
+    const info = CD.nowInfo(tt);
+    lastPeriod = periodKey(info);
+    const head = h('tr', null, h('th', { class: 'rh' }), days.map((d) => {
+      const isToday = d === todayWd;
+      return h('th', { class: isToday ? 'today' : '' }, d + (isToday ? ' (오늘)' : ''),
+        isToday && todayChange && plan.off ? h('small', { class: 'tt-change', text: '수업 없음' }) : null);
+    }));
     const body = tt.periods.map((p, i) => {
       if (p.rest) {
-        return h('tr', { class: 'rest' }, h('th', { class: 'rh' }, p.label, h('small', { text: p.start + (p.end ? '~' + p.end : '') })), h('td', { colspan: String(tt.days.length), class: 'muted', style: { 'padding-left': '0.6rem' }, text: '' }));
+        return h('tr', { class: 'rest' }, h('th', { class: 'rh' }, p.label, h('small', { text: p.start + (p.end ? '~' + p.end : '') })), h('td', { colspan: String(days.length), class: 'muted', style: { 'padding-left': '0.6rem' }, text: '' }));
       }
       return h('tr', null,
         h('th', { class: 'rh' }, p.label, h('small', { text: p.start + (p.end ? '~' + p.end : '') })),
-        tt.days.map((d) => {
+        days.map((d) => {
           const isToday = d === todayWd;
           const isNow = isToday && info.index === i && !info.waiting;
-          const subj = tt.grid[d][i];
+          const hasBase = tt.days.includes(d);
+          const override = isToday && todayChange;
+          const changed = override && !plan.off && plan.changed.has(i);
+          const subj = override ? (plan.row?.[i] || '') : tt.grid[d][i];
+          const off = override && plan.off;
+          const text = subj || (changed ? '수업 없음' : '');
+          const edit = hasBase ? () => editCell(d, i) : () => changeDay(today);
+          const editLabel = override ? (hasBase ? '기초시간표 고치기' : '오늘 시간표 고치기') : '고치기';
           return h('td', { class: (isToday ? 'today' : '') + (isNow ? ' now' : '') },
-            h('button', { type: 'button', aria: { label: d + '요일 ' + p.label + ' ' + (subj || '빈 칸') + ', 고치기' }, on: { click: () => editCell(d, i) } },
-              subj ? subj : h('span', { class: 'ph', text: '+' })));
+            h('button', { type: 'button', aria: { label: d + '요일 ' + p.label + ' ' + (text || (off ? '수업 없음' : '빈 칸')) + ', ' + editLabel }, on: { click: edit } },
+              text || h('span', { class: 'ph', text: off ? '·' : '+' }),
+              changed ? h('small', { class: 'tt-change', text: '바뀜' }) : null));
         }));
     });
     root.append(CD.ui.page('시간표', [CD.ui.btn('오늘만 바꾸기', () => changeDay(D.iso()), 'primary'), CD.ui.btn('다른 날 바꾸기', pickDay), CD.ui.btn('교시와 시간 고치기', editPeriods, 'quiet'), CD.ui.btn('요일 고치기', editDays, 'quiet')],
-      h('p', { class: 'help small', style: { 'margin-bottom': '0.9rem' }, text: '칸을 누르면 기초시간표의 과목을 바꿔요. 교과 교체나 행사로 하루만 달라지면 ‘오늘만 바꾸기’를 눌러요. 교시 시간을 맞춰 두면 오늘 화면에 지금 몇 교시인지 보여요.' }),
+      h('p', { class: 'help small', style: { 'margin-bottom': '0.9rem' }, text: '칸을 누르면 기초시간표를 고쳐요. ‘오늘만 바꾸기’로 과목을 바꾸면 오늘 열에 보여요. 교시 시간을 맞춰 두면 오늘 화면에 지금 몇 교시인지 보여요.' }),
       h('table', { class: 'tt-table' }, h('thead', null, head), h('tbody', null, body)),
       changeList(tt)));
   }
@@ -2723,7 +3141,7 @@ try {
     render,
     tick() { /* 교시가 바뀌면 다시 그린다 */
       const info = CD.nowInfo(store.state.timetable);
-      if (info.index !== this._last) { this._last = info.index; CD.refresh(); }
+      if (periodKey(info) !== lastPeriod) CD.refresh();
     },
   });
 })(window.CD = window.CD || {});
@@ -2889,13 +3307,23 @@ try {
 
   /* ---------- 학교 고르기 ---------- */
   function pickSchool() {
+    const route = location.hash;
+    const controls = document.activeElement?.closest('.row-btns, .empty');
     CD.ui.form({
       title: '학교 찾기 (나이스)',
       submit: '찾기',
       fields: [{ name: 'q', label: '학교 이름', value: '', required: true, placeholder: '예: 금일초등학교', hint: '학교 이름을 나이스 교육정보 개방 포털에 보내 찾아요. 학생 자료는 보내지 않아요.', maxlength: 40 }],
       onSubmit(v) {
+        const page = document.querySelector('#main .page');
+        if (!page || location.hash !== route) return;
+        page.querySelector('.school-search')?.remove();
+        const status = h('p', { class: 'help school-search', role: 'status', text: '학교를 찾는 중이에요…' });
+        const anchor = controls && page.contains(controls) ? controls : page.querySelector('.page-head');
+        anchor.after(status);
+        const canShow = () => status.isConnected && location.hash === route && !document.querySelector('dialog[open]');
         const q = v.q.trim();
         call('schoolInfo', { SCHUL_NM: q }).then((rows) => {
+          if (!canShow()) return;
           const list = rows.filter((r) => r.ATPT_OFCDC_SC_CODE && r.SD_SCHUL_CODE);
           if (!list.length) { CD.ui.toast('‘' + q + '’로 찾은 학교가 없어요. 이름을 다시 확인해 주세요.'); return; }
           CD.ui.form({
@@ -2917,7 +3345,9 @@ try {
               ensure();
             },
           });
-        }).catch(() => CD.ui.toast('나이스에 연결하지 못했어요. 인터넷 연결을 확인해 주세요.'));
+        }).catch(() => {
+          if (canShow()) CD.ui.toast('나이스에 연결하지 못했어요. 인터넷 연결을 확인해 주세요.');
+        }).finally(() => status.remove());
       },
     });
   }
@@ -2979,8 +3409,7 @@ try {
     const allergy = h('label', { class: 'switch teacher-only' },
       h('input', { type: 'checkbox', checked: showAllergy, on: { change: (e) => { showAllergy = e.target.checked; CD.refresh(); } } }),
       h('span', { class: 'track' }), h('span', { text: '알레르기 번호' }));
-    const big = document.body.classList.contains('big');
-    root.append(CD.ui.page('급식', [CD.ui.btn(big ? '작게 보기' : '크게 보기', () => CD.setBig(!big), 'quiet')],
+    root.append(CD.ui.page('급식', [CD.ui.btn('크게 보기', () => CD.setBig(true), 'quiet teacher-only')],
       h('div', { class: 'tool-row' }, nav, h('span', { class: 'muted', text: n.name }), allergy),
       lastError ? h('p', { class: 'help small', text: lastError + '. 받아 둔 것이 있으면 그것을 보여 줘요.' }) : null,
       h('div', { class: 'meal-week' }, cols),
@@ -3082,14 +3511,13 @@ try {
   function render(root, ctx) {
     const date = /^\d{4}-\d{2}-\d{2}$/.test(ctx.params[0] || '') ? ctx.params[0] : D.iso();
     const note = find(date);
-    const big = document.body.classList.contains('big');
     const actions = [
       CD.ui.btn(note ? '고치기' : '쓰기', () => edit(date), 'primary'),
       note ? CD.ui.btn('복사하기', async () => {
         const text = D.longDate(date) + ' 알림장\n' + note.items.map((t, i) => (i + 1) + '. ' + t).join('\n');
         CD.ui.toast(await CD.copyText(text) ? '알림장을 복사했어요. 학급 누리집이나 메신저에 붙여 넣으세요.' : '복사하지 못했어요. 다시 눌러 주세요.');
       }, 'quiet') : null,
-      note ? CD.ui.btn(big ? '작게 보기' : '크게 보기', () => CD.setBig(!big), 'quiet') : null,
+      note ? CD.ui.btn('크게 보기', () => CD.setBig(true), 'quiet teacher-only') : null,
     ].filter(Boolean);
     const body = note
       ? h('ol', { class: 'note-list' }, note.items.map((t, i) => h('li', null, h('span', { text: String(i + 1) }), t)))
@@ -3097,7 +3525,7 @@ try {
     const recent = store.state.notices.filter((n) => n.date !== date).sort((a, b) => b.date.localeCompare(a.date)).slice(0, 6);
     const often = oftenUsed();
     const chip = (t) => h('button', { type: 'button', class: 'btn sm', text: t, on: { click: () => appendLine(date, t) } });
-    const phrases = big ? null : h('section', { class: 'section phrases', style: { 'margin-top': '1.6rem' } },
+    const phrases = h('section', { class: 'section phrases teacher-only', style: { 'margin-top': '1.6rem' } },
       h('div', { class: 'section-head' }, h('h2', { text: '자주 쓰는 문장' }), h('button', { type: 'button', class: 'text-btn', text: '문장 고치기', on: { click: editPhrases } })),
       h('div', { class: 'ruled', style: { 'padding-top': '0.8rem', display: 'grid', gap: '0.7rem' } },
         store.state.noticePhrases.length ? h('div', { class: 'row-btns' }, store.state.noticePhrases.map(chip)) : h('p', { class: 'help small', text: '‘문장 고치기’로 자주 쓰는 줄을 넣어 두세요.' }),
@@ -3106,9 +3534,9 @@ try {
         h('p', { class: 'help small', text: '누르면 ' + D.shortDate(date) + ' 알림장 맨 아래에 그 줄이 붙어요.' })));
     root.append(CD.ui.page('알림장', actions,
       h('div', { class: 'board-head' }, CD.dayNav(date, 'notice')),
-      h('div', { class: big ? 'notice-big' : '' }, body),
+      body,
       phrases,
-      recent.length && !big ? h('section', { class: 'section', style: { 'margin-top': '2rem' } },
+      recent.length ? h('section', { class: 'section teacher-only', style: { 'margin-top': '2rem' } },
         h('h2', { text: '지난 알림장' }),
         h('ul', { class: 'items' }, recent.map((n) => h('li', null, h('button', { type: 'button', on: { click: () => CD.go('notice/' + n.date) } },
           h('span', { class: 't', text: D.longDate(n.date) }),
@@ -3154,12 +3582,17 @@ try {
     const s = store.state;
     const log = s.attendance.log[date] || {};
     const kids = store.students();
-    const by = {};
-    kids.forEach((k) => { const r = log[k.id]; if (r) (by[r.s] = by[r.s] || []).push(k.name + '(' + RL[r.r] + ')'); });
-    const absent = (by.absent || []).length;
-    return { taken: !!s.attendance.taken[date] || Object.keys(log).length > 0, present: kids.length - absent, total: kids.length, by };
+    const by = Object.fromEntries(STATUS.map(([v]) => [v, 0]));
+    kids.forEach((k) => { const r = log[k.id]; if (r) by[r.s]++; });
+    const taken = s.attendance.taken[date];
+    return { taken: taken === undefined ? Object.keys(log).length > 0 : !!taken, present: kids.length - by.absent, total: kids.length, by };
   }
   CD.attendanceSummary = summary;
+
+  function renderTotals(root, action, head, text) {
+    root.append(CD.ui.page('출결', [action], head,
+      h('p', { class: 'missing num', style: { 'font-size': '1.5rem' } }, h('b', { text }))));
+  }
 
   function mark(date, k) {
     const s = store.state;
@@ -3188,11 +3621,21 @@ try {
     const kids = store.students();
     const log = s.attendance.log[date] || {};
     const sum = summary(date);
-    const parts = STATUS.map(([v, l]) => (sum.by[v] || []).length ? l + ' ' + sum.by[v].length : null).filter(Boolean);
+    const big = document.body.classList.contains('big');
+    const parts = STATUS.filter(([v]) => sum.by[v] || (big && v === 'absent')).map(([v, l]) => l + ' ' + sum.by[v]);
+    const counts = '출석 ' + sum.present + '명' + (parts.length ? ' · ' + parts.join(' · ') : '');
+    const month = CD.ui.btn('이달 모아 보기', () => CD.go('attendance/month/' + date.slice(0, 7)));
+    const head = h('div', { class: 'board-head' }, CD.dayNav(date, 'attendance'), sum.taken ? CD.ui.doneStamp('확인') : null);
+    if (big) {
+      renderTotals(root, month, head, '재적 ' + sum.total + '명 · ' + counts);
+      return;
+    }
+    const detail = STATUS.filter(([v]) => sum.by[v]).map(([v, l]) => {
+      const names = kids.filter((k) => log[k.id] && log[k.id].s === v).map((k) => k.name + '(' + RL[log[k.id].r] + ')');
+      return l + ': ' + names.join(', ');
+    });
     const line = h('p', { class: 'missing' },
-      h('b', { text: '출석 ' + sum.present + '명' + (parts.length ? ' · ' + parts.join(' · ') : '') }),
-      parts.length ? ' — ' + STATUS.map(([v, l]) => (sum.by[v] || []).length ? l + ': ' + sum.by[v].join(', ') : null).filter(Boolean).join(' / ') : '');
-    const confirmed = sum.taken;
+      h('b', { text: counts }), detail.length ? ' — ' + detail.join(' / ') : '');
     const board = h('div', { class: 'board', role: 'group', aria: { label: D.longDate(date) + ' 출결' } }, kids.map((k) => {
       const rec = log[k.id];
       return h('button', {
@@ -3205,19 +3648,13 @@ try {
       h('span', { class: 'nm', text: k.name }),
       rec ? h('span', { class: 'att-label', text: label(rec) }) : h('span'));
     }));
-    const actions = [
-      confirmed ? null : CD.ui.btn('모두 출석으로 확인', () => {
-        s.attendance.taken[date] = Date.now();
-        store.save();
-        CD.refresh();
-        CD.ui.toast(D.shortDate(date) + ' 출결을 확인했어요.');
-      }, 'primary'),
-      CD.ui.btn('이달 모아 보기', () => CD.go('attendance/month/' + date.slice(0, 7))),
-    ].filter(Boolean);
-    root.append(CD.ui.page('출결', actions,
-      h('div', { class: 'board-head' }, CD.dayNav(date, 'attendance'), confirmed ? CD.ui.doneStamp('확인') : null),
-      line,
-      board,
+    const confirm = CD.ui.btn(sum.taken ? '확인 취소' : detail.length ? '출결 확인' : '모두 출석으로 확인', () => {
+      s.attendance.taken[date] = sum.taken ? false : Date.now();
+      store.save();
+      CD.refresh();
+      CD.ui.toast(D.shortDate(date) + (sum.taken ? ' 출결 확인을 취소했어요.' : ' 출결을 확인했어요.'));
+    }, sum.taken ? 'quiet' : 'primary');
+    root.append(CD.ui.page('출결', [confirm, month], head, line, board,
       h('p', { class: 'help small', style: { 'margin-top': '1rem' }, text: '학생 이름을 누르면 결석·지각·조퇴·결과와 사유를 적어요. 아무것도 적지 않은 학생은 출석이에요. 오늘 결석한 학생은 아침독서와 뽑기에서 저절로 빠져요.' })));
   }
 
@@ -3227,19 +3664,21 @@ try {
     const [y, m] = ym.split('-').map(Number);
     const prev = m === 1 ? (y - 1) + '-12' : y + '-' + String(m - 1).padStart(2, '0');
     const next = m === 12 ? (y + 1) + '-01' : y + '-' + String(m + 1).padStart(2, '0');
+    const big = document.body.classList.contains('big');
+    const monthLog = Object.entries(s.attendance.log).filter(([d]) => d.startsWith(ym)).sort(([a], [b]) => a.localeCompare(b));
+    const tot = { absent: 0, late: 0, early: 0, partial: 0 };
     const rows = kids.map((k) => {
       const c = { absent: 0, late: 0, early: 0, partial: 0 };
       const days = [];
-      Object.keys(s.attendance.log).filter((d) => d.startsWith(ym)).sort().forEach((d) => {
-        const r = s.attendance.log[d][k.id];
-        if (!r) return;
+      for (const [d, log] of monthLog) {
+        const r = log[k.id];
+        if (!r) continue;
         c[r.s]++;
-        days.push(D.shortDate(d, false) + ' ' + label(r) + (r.m ? '(' + r.m + ')' : ''));
-      });
+        tot[r.s]++;
+        if (!big) days.push(D.shortDate(d, false) + ' ' + label(r) + (r.m ? '(' + r.m + ')' : ''));
+      }
       return { k, c, days };
-    });
-    const tot = { absent: 0, late: 0, early: 0, partial: 0 };
-    rows.forEach((r) => STATUS.forEach(([v]) => { tot[v] += r.c[v]; }));
+    }).filter((r) => !r.k.left || r.days.length);
     const csv = () => {
       const q = (v) => '"' + String(v).replace(/"/g, '""') + '"';
       const lines = [['번호', '이름', '결석', '지각', '조퇴', '결과', '날짜와 사유'].map(q).join(',')];
@@ -3251,6 +3690,11 @@ try {
       h('button', { type: 'button', class: 'icon-btn', aria: { label: '지난달' }, on: { click: () => CD.go('attendance/month/' + prev) } }, CD.icon('left')),
       h('span', { class: 'lbl', text: y + '년 ' + m + '월' }),
       h('button', { type: 'button', class: 'icon-btn', aria: { label: '다음 달' }, on: { click: () => CD.go('attendance/month/' + next) } }, CD.icon('right')));
+    const daily = CD.ui.btn('날짜별로 보기', () => CD.go('attendance'));
+    if (big) {
+      renderTotals(root, daily, h('div', { class: 'board-head' }, nav), STATUS.map(([v, l]) => l + ' ' + tot[v] + '건').join(' · '));
+      return;
+    }
     const table = h('table', { class: 'table' },
       h('thead', null, h('tr', null, h('th', { class: 'num', text: '번호' }), h('th', { text: '이름' }), STATUS.map(([, l]) => h('th', { class: 'num', text: l })), h('th', { text: '날짜와 사유' }))),
       h('tbody', null, rows.map((r) => h('tr', null,
@@ -3259,20 +3703,21 @@ try {
         STATUS.map(([v]) => h('td', { class: 'num', text: r.c[v] ? String(r.c[v]) : '·' })),
         h('td', { class: 'muted', text: r.days.join(' / ') }))),
       h('tr', null, h('td'), h('td', null, h('b', { text: '모두' })), STATUS.map(([v]) => h('td', { class: 'num' }, h('b', { text: String(tot[v]) }))), h('td'))));
-    root.append(CD.ui.page('출결', [CD.ui.btn('날짜별로 보기', () => CD.go('attendance')), CD.ui.btn('엑셀 파일로 저장', csv, 'quiet')],
+    root.append(CD.ui.page('출결', [daily, CD.ui.btn('엑셀 파일로 저장', csv, 'quiet')],
       h('div', { class: 'board-head' }, nav),
       h('p', { class: 'help small', style: { 'margin-bottom': '0.8rem' }, text: '나이스에 옮겨 적기 좋게 이달 기록을 학생별로 모았어요.' }),
       table));
   }
 
   function render(root, ctx) {
-    if (!store.students().length) {
-      root.append(CD.ui.page('출결', [], CD.ui.empty('학생 명단이 비어 있어요', '명단을 넣으면 날마다 출결을 적을 수 있어요.', CD.ui.btn('학생 명단 넣기', () => CD.go('students'), 'primary'))));
-      return;
-    }
-    if (ctx.params[0] === 'month') {
+    if (ctx.params[0] === 'month' && store.state.students.length) {
       const ym = /^\d{4}-\d{2}$/.test(ctx.params[1] || '') ? ctx.params[1] : D.iso().slice(0, 7);
       renderMonth(root, ym);
+      return;
+    }
+    if (!store.students().length) {
+      const actions = store.state.students.length ? [CD.ui.btn('이달 모아 보기', () => CD.go('attendance/month/' + D.iso().slice(0, 7)))] : [];
+      root.append(CD.ui.page('출결', actions, CD.ui.empty('학생 명단이 비어 있어요', '명단을 넣으면 날마다 출결을 적을 수 있어요.', CD.ui.btn('학생 명단 넣기', () => CD.go('students'), 'primary teacher-only'))));
       return;
     }
     const date = /^\d{4}-\d{2}-\d{2}$/.test(ctx.params[0] || '') ? ctx.params[0] : D.iso();
@@ -3284,13 +3729,7 @@ try {
     title: '출결',
     group: 'check',
     order: 105,
-    badge(s) {
-      const today = D.iso();
-      if (['토', '일'].includes(D.weekday(today)) || !store.students().length) return '';
-      const log = s.attendance.log[today] || {};
-      const n = Object.values(log).filter((r) => r.s === 'absent').length;
-      return n || '';
-    },
+    badge() { return summary(D.iso()).by.absent || ''; },
     render,
   });
 })(window.CD = window.CD || {});
@@ -3313,12 +3752,14 @@ try {
     const kids = () => store.students();
     const items = () => store.state[cfg.key];
     const doneCount = (it, list) => list.filter((k) => it.done[k.id]).length;
+    const canArchive = cfg.key === 'homework' || cfg.key === 'forms';
 
-    function sorted(list) {
-      const total = kids().length;
+    function sorted(students) {
+      const total = students.length;
       return items().slice().sort((a, b) => {
-        const fa = total && doneCount(a, kids()) >= total;
-        const fb = total && doneCount(b, kids()) >= total;
+        if (!!a.archived !== !!b.archived) return a.archived ? 1 : -1;
+        const fa = total && doneCount(a, students) >= total;
+        const fb = total && doneCount(b, students) >= total;
         if (fa !== fb) return fa ? 1 : -1;
         return (a.due || '9999').localeCompare(b.due || '9999') || b.createdAt - a.createdAt;
       });
@@ -3361,8 +3802,8 @@ try {
     }
 
     function render(root, ctx) {
-      const list = sorted(items());
       const students = kids();
+      const list = sorted(students);
       const add = CD.ui.btn(cfg.addLabel, () => editForm(null), 'primary');
 
       if (!students.length) {
@@ -3380,7 +3821,7 @@ try {
       const rowFor = (it) => {
         const n = doneCount(it, students);
         const full = n >= students.length;
-        const meta = [it.due ? cfg.dueLabel + ' ' + D.shortDate(it.due) + ' · ' + D.dday(it.due) : '마감 없음'].join('');
+        const meta = (it.archived ? '보관 · ' : '') + (it.due ? cfg.dueLabel + ' ' + D.shortDate(it.due) + ' · ' + D.dday(it.due) : '마감 없음');
         return h('li', null, h('button', { type: 'button', aria: { current: String(it === sel) }, on: { click: () => CD.go(cfg.id + '/' + it.id) } },
           h('span', { class: 't', text: it.title }),
           full ? h('span', { class: 'count' }, CD.ui.doneStamp('다 함')) : h('span', { class: 'count num' }, h('b', { text: String(n) }), h('small', { text: '/' + students.length })),
@@ -3421,11 +3862,17 @@ try {
         CD.ui.toast('모두 도장을 찍었어요.', { action: '되돌리기', fn: () => { sel.done = before; store.save(); CD.refresh(); } });
       }, 'quiet sm');
       const editBtn = CD.ui.btn('고치기', () => editForm(sel), 'quiet sm');
+      const archiveBtn = canArchive ? CD.ui.btn(sel.archived ? '다시 열기' : '마감하기(보관)', () => {
+        sel.archived = !sel.archived;
+        store.save();
+        CD.go(cfg.id + '/' + sel.id);
+        CD.ui.toast(sel.archived ? '마감했어요. 찍어 둔 도장은 남아요.' : '다시 열었어요. 오늘 확인할 것에 다시 넣어요.');
+      }, 'quiet sm teacher-only') : null;
       const head = h('div', { class: 'board-head' },
         h('h2', { text: sel.title }),
         countEl,
         sel.due ? h('span', { class: 'muted', text: cfg.dueLabel + ' ' + D.longDate(sel.due) + ' · ' + D.dday(sel.due) }) : null,
-        h('div', { class: 'row-btns' }, allBtn, editBtn));
+        h('div', { class: 'row-btns' }, allBtn, editBtn, archiveBtn));
       update();
 
       root.append(CD.ui.page(cfg.title, [add],
@@ -3439,9 +3886,10 @@ try {
       group: 'check',
       order: cfg.order,
       badge(s) {
-        const total = store.students().length;
+        const students = kids();
+        const total = students.length;
         if (!total) return '';
-        const open = s[cfg.key].filter((it) => doneCount(it, store.students()) < total).length;
+        const open = s[cfg.key].filter((it) => !it.archived && doneCount(it, students) < total).length;
         return open || '';
       },
       render,
@@ -3570,13 +4018,12 @@ try {
     const p = P();
     const pct = p.goal ? p.count / p.goal : 0;
     const done = p.count >= p.goal;
-    const big = document.body.classList.contains('big');
     const reasons = h('div', { class: 'row-btns praise-reasons' }, p.reasons.map((r) => h('button', { type: 'button', class: 'btn', text: r, on: { click: () => add(1, r) } })));
     const recent = p.log.slice(-8).reverse();
     root.append(CD.ui.page('칭찬 온도계', [
       CD.ui.btn('목표와 보상', editGoal, 'teacher-only'),
       CD.ui.btn('새 목표 시작', restart, (done ? 'primary' : 'quiet') + ' teacher-only'),
-      CD.ui.btn(big ? '작게 보기' : '크게 보기', () => CD.setBig(!big), 'quiet'),
+      CD.ui.btn('크게 보기', () => CD.setBig(true), 'quiet teacher-only'),
     ],
     h('div', { class: 'praise-layout' },
       h('div', { class: 'praise-stage' },
@@ -3666,8 +4113,10 @@ try {
     const s = store.state;
     const date = /^\d{4}-\d{2}-\d{2}$/.test(ctx.params[0] || '') ? ctx.params[0] : D.iso();
     const all = store.students();
-    const away = CD.absentIds ? all.filter((k) => CD.absentIds(date).has(k.id)) : [];
-    const students = all.filter((k) => !away.includes(k));
+    const absent = CD.absentIds ? CD.absentIds(date) : new Set();
+    const away = all.filter((k) => absent.has(k.id));
+    const students = all.filter((k) => !absent.has(k.id));
+    const big = document.body.classList.contains('big');
     if (!all.length) {
       root.append(CD.ui.page('아침독서', [], CD.ui.empty('학생 명단이 비어 있어요', '명단을 넣어야 도장을 찍을 수 있어요.', CD.ui.btn('학생 명단 넣기', () => CD.go('students'), 'primary'))));
       return;
@@ -3680,7 +4129,8 @@ try {
       const n = students.filter((k) => l[k.id]).length;
       countEl.replaceChildren(n >= students.length ? CD.ui.doneStamp('다 함') : CD.ui.count(n, students.length));
       const miss = students.filter((k) => !l[k.id]).map((k) => k.name);
-      const awayNote = away.length ? h('span', { class: 'muted', text: (students.length ? ' · ' : '') + '결석으로 뺀 사람: ' + away.map((k) => k.name).join(', ') }) : null;
+      const awayText = big ? '결석으로 뺀 사람 ' + away.length + '명' : '결석으로 뺀 사람: ' + away.map((k) => k.name).join(', ');
+      const awayNote = away.length ? h('span', { class: 'muted', text: (students.length ? ' · ' : '') + awayText }) : null;
       if (!students.length) { countEl.replaceChildren(); missEl.replaceChildren(awayNote); return; }
       missEl.replaceChildren(...(miss.length ? [h('b', { text: '아직 안 읽은 사람 ' + miss.length + '명: ' }), miss.join(', ')] : ['모두 읽었어요.']), ...(awayNote ? [awayNote] : []));
     };
@@ -3704,8 +4154,10 @@ try {
     const { counts, days } = monthCounts(s, date);
     const month = Number(date.slice(5, 7));
     const best = students.map((k) => ({ k, n: counts[k.id] || 0 })).sort((a, b) => b.n - a.n);
+    const most = best.length ? best[0].n : 0;
+    const leaders = most ? ' 가장 많이 읽은 사람: ' + best.filter((x) => x.n === most).map((x) => x.k.name).slice(0, 5).join(', ') + ' (' + most + '일)' : '';
     const monthLine = days
-      ? month + '월에 아침독서를 기록한 날은 ' + days + '일이에요. 가장 많이 읽은 사람: ' + best.filter((x) => x.n && x.n === best[0].n).map((x) => x.k.name).slice(0, 5).join(', ') + ' (' + best[0].n + '일)'
+      ? month + '월에 아침독서를 기록한 날은 ' + days + '일이에요.' + leaders
       : month + '월 기록이 아직 없어요.';
 
     root.append(CD.ui.page('아침독서', [CD.ui.btn('모두 찍기', () => {
@@ -3714,7 +4166,12 @@ try {
       students.forEach((k) => { if (!l[k.id]) l[k.id] = Date.now(); });
       store.save();
       CD.refresh();
-      CD.ui.toast('모두 도장을 찍었어요.', { action: '되돌리기', fn: () => { s.reading.log[date] = before; store.save(); CD.refresh(); } });
+      CD.ui.toast('모두 도장을 찍었어요.', { action: '되돌리기', fn: () => {
+        if (Object.keys(before).length) s.reading.log[date] = before;
+        else delete s.reading.log[date];
+        store.save();
+        CD.refresh();
+      } });
     }, 'quiet')],
     h('div', { class: 'board-head' }, dayNav(date, 'reading'), countEl),
     missEl,
@@ -3926,7 +4383,7 @@ try {
       title: '학생 넣기',
       submit: '넣기',
       fields: [{
-        name: 'names', label: '이름', type: 'textarea', rows: 8, required: true,
+        name: 'names', label: '이름', type: 'textarea', rows: 8, required: true, trim: false,
         placeholder: '한 줄에 한 명씩 적거나, 엑셀·나이스에서 번호와 이름 칸을 그대로 복사해 붙여 넣어요.',
         hint: '번호 칸이나 "1. 김민준"처럼 앞에 붙은 번호는 알아서 빼고 번호는 지금 명단 다음부터 이어서 매겨요.',
       }],
@@ -3970,15 +4427,68 @@ try {
     });
   }
 
+  function removeRecords(s, id) {
+    const undo = [];
+    const { seats } = s;
+    const maps = [
+      ...Object.values(s.attendance.log), ...Object.values(s.reading.log),
+      ...s.grades.map((g) => g.res), ...[...s.homework, ...s.forms, ...s.missions].map((it) => it.done),
+      seats.fixed, seats.front,
+    ];
+    maps.forEach((map) => {
+      if (!Object.prototype.hasOwnProperty.call(map, id)) return;
+      const value = map[id];
+      delete map[id];
+      undo.push(() => { map[id] = value; });
+    });
+    const replace = (obj, key, value) => {
+      const before = obj[key];
+      obj[key] = value;
+      undo.push(() => { obj[key] = before; });
+    };
+    const notes = s.notes;
+    for (let i = notes.length - 1; i >= 0; i--) {
+      const note = notes[i];
+      if (!note.sids.includes(id)) continue;
+      const rest = note.sids.filter((sid) => sid !== id);
+      if (rest.length) replace(note, 'sids', rest);
+      else {
+        notes.splice(i, 1);
+        undo.push(() => { notes.splice(i, 0, note); });
+      }
+    }
+    s.roles.list.forEach((role) => {
+      if (role.sids.includes(id)) replace(role, 'sids', role.sids.filter((sid) => sid !== id));
+    });
+    if (seats.cells.includes(id)) replace(seats, 'cells', seats.cells.map((sid) => sid === id ? '' : sid));
+    if (seats.apart.some((pair) => pair.includes(id))) replace(seats, 'apart', seats.apart.filter((pair) => !pair.includes(id)));
+    return () => { undo.reverse().forEach((fn) => fn()); };
+  }
+
   async function remove(k) {
-    const ok = await CD.ui.confirm({ title: '학생 지우기', body: CD.ko.josa(k.name, '을/를') + ' 명단에서 지울까요? 전학이라면 지우지 말고 ‘전학 감’으로 표시하는 편이 기록이 남아 좋아요.', ok: '지우기', danger: true });
+    const s = store.state;
+    const counts = [
+      ['출결', Object.values(s.attendance.log).filter((log) => log[k.id]).length],
+      ['관찰 기록', s.notes.filter((n) => n.sids.includes(k.id)).length],
+      ['평가 결과', s.grades.filter((g) => g.res[k.id] != null).length],
+    ].filter(([, n]) => n);
+    const records = counts.length ? ' ' + counts.map(([label, n]) => label + ' ' + n + '건').join(', ') + '을 함께 정리해요. 여러 학생의 관찰 기록에서는 이 학생 이름만 빼요.' : '';
+    const ok = await CD.ui.confirm({ title: '학생 지우기', body: CD.ko.josa(k.name, '을/를') + ' 명단에서 지울까요?' + records + ' 도장과 맡은 역할, 자리 배치에서도 빠져요. 전학이라면 ‘전학 감’으로 표시하면 지난 기록이 남아요.', ok: '지우기', danger: true });
     if (!ok) return;
-    const list = store.state.students;
+    const list = s.students;
     const at = list.indexOf(k);
+    if (s !== store.state || at < 0) return;
+    const restoreRecords = removeRecords(s, k.id);
     list.splice(at, 1);
     store.save();
     CD.refresh();
-    CD.ui.toast(CD.ko.josa(k.name, '을/를') + ' 지웠어요.', { action: '되돌리기', fn: () => { list.splice(at, 0, k); store.save(); CD.refresh(); } });
+    CD.ui.toast(CD.ko.josa(k.name, '을/를') + ' 지웠어요.', { action: '되돌리기', fn: () => {
+      if (s !== store.state) { CD.ui.toast('다른 탭에서 자료가 바뀌어서 되돌리지 못했어요.'); return; }
+      list.splice(at, 0, k);
+      restoreRecords();
+      store.save();
+      CD.refresh();
+    } });
   }
 
   function renumber() {
@@ -4100,14 +4610,11 @@ try {
   const h = CD.h;
   const D = CD.date;
   const store = CD.store;
+  const privacy = CD.ui.privacy;
 
   const CATS = [['life', '생활'], ['study', '학습'], ['friend', '교우 관계'], ['praise', '칭찬'], ['talk', '상담'], ['etc', '기타']];
   const CL = Object.fromEntries(CATS);
 
-  let revealed = false;   // 이번에 들어와서 가리개를 걷었는지
-  let lastAct = 0;        // 마지막으로 누르거나 친 때
-  const IDLE = 5 * 60 * 1000;
-  ['pointerdown', 'keydown'].forEach((t) => document.addEventListener(t, () => { lastAct = Date.now(); }, true));
   let catFilter = 'all';
   let query = '';
 
@@ -4165,16 +4672,8 @@ try {
     CD.ui.toast('관찰 기록을 CSV 파일로 저장했어요. 학생 개인 기록이니 안전한 곳에 두세요.');
   }
 
-  function curtain(root) {
-    root.append(CD.ui.page('학생 관찰 기록', [],
-      h('div', { class: 'curtain' },
-        h('p', { class: 'empty-title', text: '학생 개인 기록이라 가려 두었어요' }),
-        h('p', { class: 'help', text: '교실 TV에 그대로 뜨지 않게 들어올 때마다 한 번 더 눌러야 보여요. 5분 동안 아무것도 누르지 않으면 다시 가려져요. 학생들이 화면을 보지 않을 때 열어 주세요.' }),
-        CD.ui.btn('기록 보기', () => { revealed = true; lastAct = Date.now(); if (document.body.classList.contains('big')) CD.setBig(false); else CD.refresh(); }, 'primary big'))));
-  }
-
   function render(root, ctx) {
-    if (!revealed) { curtain(root); return; }
+    if (!privacy.isOpen('notes')) { privacy.curtain(root, 'notes', '학생 관찰 기록'); return; }
     const s = store.state;
     const kids = s.students.slice().sort((a, b) => a.no - b.no);
     if (!kids.length) {
@@ -4214,30 +4713,43 @@ try {
     // 오른쪽: 기록
     const filterSeg = h('div', { class: 'seg', role: 'radiogroup', aria: { label: '영역 고르기' } },
       [['all', '모두']].concat(CATS).map(([v, l]) => h('label', null,
-        h('input', { type: 'radio', name: 'ncat', value: v, checked: catFilter === v, on: { change: () => { catFilter = v; CD.refresh(); } } }),
+        h('input', { type: 'radio', name: 'ncat', value: v, checked: catFilter === v, on: { change: () => { catFilter = v; renderEntries(); } } }),
         h('span', { text: l }))));
     const search = h('input', { type: 'search', placeholder: '내용 찾기', value: query, aria: { label: '기록 내용 찾기' }, style: { 'max-width': '16rem' } });
-    search.addEventListener('input', CD.debounce(() => { query = search.value.trim(); CD.refresh(); const el = document.querySelector('.view-notes input[type="search"]'); if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); } }, 300));
-    const list = s.notes
-      .filter((n) => !sel || n.sids.includes(sel.id))
-      .filter((n) => catFilter === 'all' || n.cat === catFilter)
-      .filter((n) => !query || n.text.includes(query) || namesOf(n.sids).some((nm) => nm.includes(query)))
-      .sort((a, b) => b.date.localeCompare(a.date) || b.at - a.at);
-    const entries = list.length
-      ? h('ol', { class: 'note-log' }, list.map((n) => h('li', null,
-        h('div', { class: 'nl-head' },
-          h('b', { class: 'num', text: D.shortDate(n.date) }),
-          h('span', { class: 'kind', text: CL[n.cat] }),
-          h('span', { class: 'nl-who', text: namesOf(n.sids).join(', ') || '지운 학생' }),
-          CD.ui.btn('고치기', () => edit(n), 'quiet sm')),
-        h('p', { class: 'nl-text', text: n.text }))))
-      : CD.ui.empty(sel ? sel.name + ' 기록이 없어요' : '맞는 기록이 없어요', sel ? '‘기록 쓰기’로 오늘 본 모습을 남겨 보세요.' : null);
+    const entries = h('div');
+    function renderEntries() {
+      const list = s.notes
+        .filter((n) => !sel || n.sids.includes(sel.id))
+        .filter((n) => catFilter === 'all' || n.cat === catFilter)
+        .filter((n) => !query || n.text.includes(query) || namesOf(n.sids).some((nm) => nm.includes(query)))
+        .sort((a, b) => b.date.localeCompare(a.date) || b.at - a.at);
+      entries.replaceChildren(list.length
+        ? h('ol', { class: 'note-log' }, list.map((n) => h('li', null,
+          h('div', { class: 'nl-head' },
+            h('b', { class: 'num', text: D.shortDate(n.date) }),
+            h('span', { class: 'kind', text: CL[n.cat] }),
+            h('span', { class: 'nl-who', text: namesOf(n.sids).join(', ') || '지운 학생' }),
+            CD.ui.btn('고치기', () => edit(n), 'quiet sm')),
+          h('p', { class: 'nl-text', text: n.text }))))
+        : CD.ui.empty(sel ? sel.name + ' 기록이 없어요' : '맞는 기록이 없어요', sel ? '‘기록 쓰기’로 오늘 본 모습을 남겨 보세요.' : null));
+    }
+    let composing = false;
+    const searchEntries = () => {
+      const value = search.value.trim();
+      if (query === value) return;
+      query = value;
+      renderEntries();
+    };
+    search.addEventListener('compositionstart', () => { composing = true; });
+    search.addEventListener('compositionend', () => { composing = false; searchEntries(); });
+    search.addEventListener('input', (e) => { if (!composing && !e.isComposing) searchEntries(); });
+    renderEntries();
 
     root.append(CD.ui.page('학생 관찰 기록', [
       CD.ui.btn(sel ? sel.name + ' 기록 쓰기' : '기록 쓰기', () => edit(null, sel && sel.id), 'primary'),
       sel ? CD.ui.btn(sel.name + ' 한 장 보기', () => { CD.sheetPass = Date.now(); CD.go('sheet/' + sel.id); }) : null,
       s.notes.length ? CD.ui.btn('엑셀 파일로 저장', exportCsv, 'quiet') : null,
-      CD.ui.btn('가리기', () => { revealed = false; CD.refresh(); }, 'quiet'),
+      privacy.hideButton(),
     ].filter(Boolean),
     nudge,
     h('div', { class: 'split' },
@@ -4251,10 +4763,6 @@ try {
     group: 'manage',
     order: 205,
     render,
-    tick() {
-      if (revealed && Date.now() - lastAct > IDLE && !document.querySelector('dialog[open]')) { revealed = false; CD.refresh(); }
-    },
-    leave(changed) { if (changed) revealed = false; },
   });
 })(window.CD = window.CD || {});
 } catch (e) { setTimeout(() => { throw e; }); }
@@ -4272,6 +4780,7 @@ try {
   const h = CD.h;
   const D = CD.date;
   const store = CD.store;
+  const privacy = CD.ui.privacy;
 
   const LEVELS = [['top', '매우잘함'], ['good', '잘함'], ['fair', '보통(노력필요)']];
   const LL = Object.fromEntries(LEVELS);
@@ -4280,10 +4789,6 @@ try {
   const KL = Object.fromEntries(KINDS);
   const SUBJECTS = ['국어', '수학', '사회', '과학', '영어', '도덕', '음악', '미술', '체육', '실과'];
 
-  let revealed = false;   // 이번에 들어와서 가리개를 걷었는지
-  let lastAct = 0;        // 마지막으로 누르거나 친 때
-  const IDLE = 5 * 60 * 1000;
-  ['pointerdown', 'keydown'].forEach((t) => document.addEventListener(t, () => { lastAct = Date.now(); }, true));
   let filter = 'all';     // all | perf | unit
 
   const one = (n) => String(Math.round(n * 10) / 10);
@@ -4387,15 +4892,6 @@ try {
     });
     CD.download('평가-' + (s.profile.title || '학급').replace(/[\\/:*?"<>|\s]+/g, '-') + '-' + D.iso() + '.csv', '﻿' + lines.join('\r\n'), 'text/csv;charset=utf-8');
     CD.ui.toast('평가 결과를 CSV 파일로 저장했어요. 학생 평가 기록이니 안전한 곳에 두세요.');
-  }
-
-  /* ---------- 가리개 ---------- */
-  function curtain(root) {
-    root.append(CD.ui.page('평가', [],
-      h('div', { class: 'curtain' },
-        h('p', { class: 'empty-title', text: '학생 평가 결과라 가려 두었어요' }),
-        h('p', { class: 'help', text: '교실 TV에 그대로 뜨지 않게 들어올 때마다 한 번 더 눌러야 보여요. 5분 동안 아무것도 누르지 않으면 다시 가려져요. 학생들이 화면을 보지 않을 때 열어 주세요.' }),
-        CD.ui.btn('평가 보기', () => { revealed = true; lastAct = Date.now(); if (document.body.classList.contains('big')) CD.setBig(false); else CD.refresh(); }, 'primary big'))));
   }
 
   /* ---------- 수행평가: 학생마다 세 단계 중 하나 ---------- */
@@ -4514,7 +5010,7 @@ try {
     const list = s.grades.slice().sort((a, b) => a.date.localeCompare(b.date) || a.at - b.at);
     const kids = s.students.filter((k) => !k.left || list.some((g) => g.res[k.id] != null)).sort(byNo);
     const units = list.filter((g) => g.kind === 'unit');
-    const actions = [CD.ui.btn('평가별로 보기', () => CD.go('grades'), 'primary'), list.length ? CD.ui.btn('엑셀 파일로 저장', exportCsv, 'quiet') : null, CD.ui.btn('가리기', () => { revealed = false; CD.refresh(); }, 'quiet')].filter(Boolean);
+    const actions = [CD.ui.btn('평가별로 보기', () => CD.go('grades'), 'primary'), list.length ? CD.ui.btn('엑셀 파일로 저장', exportCsv, 'quiet') : null, privacy.hideButton()].filter(Boolean);
     if (!list.length) {
       root.append(CD.ui.page('평가 · 학생별로 보기', actions, CD.ui.empty('아직 평가가 없어요', '평가를 만들고 결과를 적으면 여기에 학생별로 모여요.')));
       return;
@@ -4545,7 +5041,10 @@ try {
 
   /* ---------- 평가별로 보기 ---------- */
   function render(root, ctx) {
-    if (!revealed) { curtain(root); return; }
+    if (!privacy.isOpen('grades')) {
+      privacy.curtain(root, 'grades', '평가', '학생 평가 결과라 가려 두었어요', '평가 보기');
+      return;
+    }
     if (!store.students().length) {
       root.append(CD.ui.page('평가', [], CD.ui.empty('학생 명단이 비어 있어요', '명단을 넣으면 학생마다 평가 결과를 적을 수 있어요.', CD.ui.btn('학생 명단 넣기', () => CD.go('students'), 'primary'))));
       return;
@@ -4559,7 +5058,7 @@ try {
       CD.ui.btn('평가 만들기', () => editForm(null), 'primary'),
       all.length ? CD.ui.btn('학생별로 보기', () => CD.go('grades/students')) : null,
       all.length ? CD.ui.btn('엑셀 파일로 저장', exportCsv, 'quiet') : null,
-      CD.ui.btn('가리기', () => { revealed = false; CD.refresh(); }, 'quiet'),
+      privacy.hideButton(),
     ].filter(Boolean);
     if (!all.length) {
       root.append(CD.ui.page('평가', actions, CD.ui.empty('아직 평가가 없어요', '‘평가 만들기’로 수행평가나 단원평가를 만들고 학생마다 결과를 적어요.', CD.ui.btn('평가 만들기', () => editForm(null), 'primary'))));
@@ -4618,10 +5117,6 @@ try {
       return s.grades.filter((g) => progress(g).done < total).length || '';
     },
     render,
-    tick() {
-      if (revealed && Date.now() - lastAct > IDLE && !document.querySelector('dialog[open]')) { revealed = false; CD.refresh(); }
-    },
-    leave(changed) { if (changed) revealed = false; },
   });
 })(window.CD = window.CD || {});
 } catch (e) { setTimeout(() => { throw e; }); }
@@ -4639,6 +5134,7 @@ try {
   const h = CD.h;
   const D = CD.date;
   const store = CD.store;
+  const privacy = CD.ui.privacy;
 
   const STATUS = [['absent', '결석'], ['late', '지각'], ['early', '조퇴'], ['partial', '결과']];
   const REASON = { sick: '질병', unexcused: '미인정', other: '기타', approved: '출석인정' };
@@ -4647,10 +5143,6 @@ try {
   const PARTS = [['att', '출결'], ['grades', '평가'], ['checks', '과제와 체크'], ['notes', '관찰 기록'], ['memo', '메모']];
   const PERIODS = [['all', '이번 학년도'], ['s1', '1학기'], ['s2', '2학기']];
 
-  let revealed = false;
-  let lastAct = 0;
-  const IDLE = 5 * 60 * 1000;
-  ['pointerdown', 'keydown'].forEach((t) => document.addEventListener(t, () => { lastAct = Date.now(); }, true));
   let period = 'all';
   const parts = new Set(['att', 'grades', 'checks', 'notes']); // 메모는 고를 때만 넣는다
 
@@ -4814,20 +5306,11 @@ try {
     window.print();
   }
 
-  /* ---------- 가리개 ---------- */
-  function curtain(root) {
-    root.append(CD.ui.page('학생 한 장', [],
-      h('div', { class: 'curtain' },
-        h('p', { class: 'empty-title', text: '학생 개인 기록이라 가려 두었어요' }),
-        h('p', { class: 'help', text: '교실 TV에 그대로 뜨지 않게 들어올 때마다 한 번 더 눌러야 보여요. 5분 동안 아무것도 누르지 않으면 다시 가려져요. 학생들이 화면을 보지 않을 때 열어 주세요.' }),
-        CD.ui.btn('기록 보기', () => { revealed = true; lastAct = Date.now(); if (document.body.classList.contains('big')) CD.setBig(false); else CD.refresh(); }, 'primary big'))));
-  }
-
   function render(root, ctx) {
     // 관찰 기록·평가에서 가리개를 걷고 바로 넘어왔으면 다시 묻지 않는다
-    if (!revealed && CD.sheetPass && Date.now() - CD.sheetPass < 3000) { revealed = true; lastAct = Date.now(); }
+    if (CD.sheetPass && Date.now() - CD.sheetPass < 3000 && !document.body.classList.contains('big')) privacy.open('sheet');
     CD.sheetPass = 0;
-    if (!revealed) { curtain(root); return; }
+    if (!privacy.isOpen('sheet')) { privacy.curtain(root, 'sheet', '학생 한 장'); return; }
     const s = store.state;
     const kids = s.students.slice().sort(byNo);
     const here = kids.filter((k) => !k.left);
@@ -4857,7 +5340,7 @@ try {
     root.append(CD.ui.page('학생 한 장', [
       CD.ui.btn('인쇄', () => printSheets([k]), 'primary'),
       CD.ui.btn('반 전체 인쇄', () => printSheets(here)),
-      CD.ui.btn('가리기', () => { revealed = false; CD.refresh(); }, 'quiet'),
+      privacy.hideButton(),
     ],
     h('div', { class: 'tool-row' }, nav, periodSeg),
     h('div', { class: 'tool-row sheet-tools' }, h('span', { class: 'field-label', text: '넣을 것' }), partChecks),
@@ -4873,10 +5356,6 @@ try {
     always: true,
     hidden: true,
     render,
-    tick() {
-      if (revealed && Date.now() - lastAct > IDLE && !document.querySelector('dialog[open]')) { revealed = false; CD.refresh(); }
-    },
-    leave(changed) { if (changed) revealed = false; },
   });
 })(window.CD = window.CD || {});
 } catch (e) { setTimeout(() => { throw e; }); }
@@ -4898,6 +5377,8 @@ try {
 
   let picked = null;  // 처음 누른 자리 번호 또는 { sid } (자리 없는 학생)
   let undo = null;    // 바로 전 배치
+  let roomView = null;
+  let scrollLeft = 0;
 
   const seats = () => store.state.seats;
   const activeIds = () => new Set(store.students().map((k) => k.id));
@@ -5071,7 +5552,10 @@ try {
     // 짝으로 붙이면 두 자리마다 통로를 둔다
     const colPos = (c) => (s.pair ? c + Math.floor(c / 2) : c) + 1;
     const template = [];
-    for (let c = 0; c < s.cols; c++) { template.push('minmax(0, 1fr)'); if (s.pair && c % 2 === 1 && c < s.cols - 1) template.push('0.9rem'); }
+    for (let c = 0; c < s.cols; c++) {
+      template.push('minmax(var(--desk-min, 0px), 1fr)');
+      if (s.pair && c % 2 === 1 && c < s.cols - 1) template.push('var(--desk-aisle, 0.9rem)');
+    }
     const grid = h('div', { class: 'seat-grid' });
     grid.style.setProperty('grid-template-columns', template.join(' '));
     for (let i = 0; i < cells.length; i++) {
@@ -5090,7 +5574,9 @@ try {
       grid.append(el);
     }
     const board = h('div', { class: 'seat-board', text: '칠판 · 교탁' });
-    return h('div', { class: 'seat-room' + (teacher ? ' is-teacher' : '') }, teacher ? [grid, board] : [board, grid]);
+    const attrs = { class: 'seat-room' + (teacher ? ' is-teacher' : '') };
+    if (!forPrint) Object.assign(attrs, { tabindex: 0, role: 'region', aria: { label: '자리 배치표' } });
+    return h('div', attrs, teacher ? [grid, board] : [board, grid]);
   }
 
   function printChart(cells) {
@@ -5124,23 +5610,24 @@ try {
         h('input', { type: 'radio', name: 'seat-view', value: v, checked: s.view === v, on: { change: () => { s.view = v; store.save(); CD.refresh(); } } }),
         h('span', { text: l }))));
     const rulesCount = Object.keys(s.fixed).length + Object.keys(s.front).length + s.apart.length;
-    const big = document.body.classList.contains('big');
+    roomView = room(cells, false);
     root.append(CD.ui.page('자리 배치', [
       CD.ui.btn('자리 바꾸기', shuffle, 'primary teacher-only'),
       CD.ui.btn('자리 조건' + (rulesCount ? ' ' + rulesCount : ''), editRules, 'teacher-only'),
       CD.ui.btn('교실 모양', editShape, 'quiet teacher-only'),
       CD.ui.btn('인쇄', () => printChart(cells), 'quiet teacher-only'),
-      CD.ui.btn(big ? '작게 보기' : '크게 보기', () => CD.setBig(!big), 'quiet'),
+      CD.ui.btn('크게 보기', () => CD.setBig(true), 'quiet teacher-only'),
     ],
     h('div', { class: 'tool-row teacher-only' }, viewSeg,
       h('p', { class: 'help small', text: picked !== null ? '바꿀 자리를 하나 더 누르세요. 같은 자리를 다시 누르면 취소돼요.' : '두 자리를 차례로 누르면 서로 바꿔요.' + (s.at ? ' 마지막으로 바꾼 날: ' + D.shortDate(D.iso(new Date(s.at))) : '') })),
-    room(cells, false),
+    roomView,
     unseated.length ? h('div', { class: 'seat-wait teacher-only' },
       h('p', null, h('b', { text: '자리가 없는 학생 ' + unseated.length + '명' }), ' · 이름을 누른 다음 앉힐 자리를 누르세요.'),
       h('div', { class: 'row-btns' }, unseated.map((k) => h('button', {
         type: 'button', class: 'btn sm' + (picked && picked.sid === k.id ? ' primary' : ''), text: k.no + ' ' + k.name,
         on: { click: () => { picked = picked && picked.sid === k.id ? null : { sid: k.id }; CD.refresh(); } },
       })))) : null));
+    roomView.scrollLeft = scrollLeft;
   }
 
   CD.modules.register({
@@ -5149,7 +5636,11 @@ try {
     group: 'manage',
     order: 202,
     render,
-    leave(changed) { if (changed) picked = null; },
+    leave(changed) {
+      if (changed) picked = null;
+      scrollLeft = !changed && roomView ? roomView.scrollLeft : 0;
+      roomView = null;
+    },
   });
 })(window.CD = window.CD || {});
 } catch (e) { setTimeout(() => { throw e; }); }
@@ -5271,7 +5762,8 @@ try {
         h('td', { class: 'num', text: (r.e.kind === 'in' ? '+' : '-') + CD.won(r.e.amount) }),
         h('td', { class: 'num', text: CD.won(r.left) }),
         h('td', { style: { 'text-align': 'right' } }, CD.ui.btn('고치기', () => entryForm(r.e.kind, r.e), 'quiet sm'))))));
-    root.append(CD.ui.page('학급운영비', actions, summary, filter, table));
+    const scroller = h('div', { class: 'table-scroll', tabindex: 0, role: 'region', aria: { label: '학급운영비 내역' } }, table);
+    root.append(CD.ui.page('학급운영비', actions, summary, filter, scroller));
   }
 
   CD.modules.register({ id: 'budget', title: '학급운영비', group: 'manage', order: 210, render });
@@ -6204,6 +6696,9 @@ try {
       els.hint = h('p', { class: 'updown-hint' });
       els.tries = h('p', { class: 'big-sub' });
       els.againBtn = ui.btn('다시 하기', again, 'primary big', { data: { fk: 'again' } });
+      els.againBtn.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' && (e.repeat || earlyEnter())) e.preventDefault();
+      });
       els.againBar = h('div', { class: 'play-bar', hidden: true }, els.againBtn);
       els.log = h('div', { class: 'guess-log' });
       root.replaceChildren(ui.page('업다운 숫자 맞히기', [
@@ -6300,11 +6795,9 @@ try {
       CD.sound.tick();
       ui.announce(g + '보다 ' + (secret > g ? '더 커요.' : '더 작아요.') + ' 지금 범위는 ' + lo + '부터 ' + hi + '까지예요.');
     }
-    function again() {
-      // 맞힌 바로 뒤에 Enter를 한 번 더 쳐서 넘어가 버리지 않게 잠깐 기다린다
-      if (!done || performance.now() - doneAt < 700) return;
-      newGame(true);
-    }
+    // 맞힌 바로 뒤에 Enter를 한 번 더 쳐서 넘어가 버리지 않게 잠깐 기다린다
+    function earlyEnter() { return performance.now() - doneAt < 700; }
+    function again() { if (done) newGame(true); }
     async function restart() {
       if (guesses.length && !done) {
         const ok = await ui.confirm({ title: '새로 시작', body: '지금 게임을 그만두고 새 숫자로 시작할까요?', ok: '새로 시작' });
@@ -6344,7 +6837,12 @@ try {
       const k = e.key;
       if (/^[0-9]$/.test(k)) { e.preventDefault(); if (!e.repeat) press(k); }
       else if (k === 'Backspace') { e.preventDefault(); back(); }
-      else if (k === 'Enter') { e.preventDefault(); if (!e.repeat) { if (done) again(); else submit(); } }
+      else if (k === 'Enter') {
+        e.preventDefault();
+        if (e.repeat) return;
+        if (!done) submit();
+        else if (!earlyEnter()) again();
+      }
     });
 
     paint();
@@ -6353,7 +6851,7 @@ try {
   /* ---------- 10초 멈추기 ---------- */
   const TEN_TARGETS = [5, 10, 15, 20];
   const TEN_SHOW_MS = 3000; // 처음 3초만 숫자를 보여 준다
-  const TEN_OVER_S = 5;     // 목표보다 5초 넘게 지나면 숫자를 빨갛게 다시 보여 준다
+  const TEN_OVER_S = 5;     // 목표보다 5초 넘게 지나면 숫자에 밑줄을 그어 다시 보여 준다
   const tenLog = [];        // 이번에 연 동안의 기록 { target, name, cs, diff, at }. 저장하지 않는다.
   const tenMem = { who: '' }; // 고른 학생 id
 
@@ -6972,14 +7470,15 @@ try {
       els.draw = ui.btn('숫자 뽑기', draw, 'primary big', { data: { fk: 'draw' } });
       els.undo = ui.btn('되돌리기', undo, 'quiet teacher-only', { data: { fk: 'undo' } });
       els.board = h('div', { class: 'bingo-board num', role: 'list', aria: { label: '부른 숫자 판' } });
+      els.tools = h('div', { class: 'tool-row' },
+        kit.chooser({ name: 'bingo-max', label: '숫자 범위', seg: true, value: cfg.max, options: BINGO_MAX.map((m) => ({ value: m, label: '1~' + m })), onPick: pickMax }),
+        h('p', { class: 'help small teacher-only', text: '학생들은 종이에 5×5 칸을 그리고 범위 안의 숫자 25개를 마음대로 적어요. 부른 숫자를 지워 가다가 가로·세로·대각선 한 줄이 모두 지워지면 ‘빙고!’를 외쳐요. 스페이스 바로도 뽑아요.' }));
       root.replaceChildren(ui.page('빙고 숫자 부르기', [
         kit.backBtn(),
         els.undo,
         ui.btn('새 판', fresh, 'quiet teacher-only', { data: { fk: 'fresh' } }),
       ],
-      h('div', { class: 'tool-row' },
-        kit.chooser({ name: 'bingo-max', label: '숫자 범위', seg: true, value: cfg.max, options: BINGO_MAX.map((m) => ({ value: m, label: '1~' + m })), onPick: pickMax }),
-        h('p', { class: 'help small teacher-only', text: '학생들은 종이에 5×5 칸을 그리고 범위 안의 숫자 25개를 마음대로 적어요. 부른 숫자를 지워 가다가 가로·세로·대각선 한 줄이 모두 지워지면 ‘빙고!’를 외쳐요. 스페이스 바로도 뽑아요.' })),
+      els.tools,
       h('div', { class: 'stage-card bingo-stage' },
         h('div', { class: 'bingo-main' }, els.count, els.now, els.recent, h('div', { class: 'play-bar' }, els.draw)),
         els.board)));
@@ -6991,6 +7490,10 @@ try {
       cfg.max = m;
       store.save();
       drawAll();
+    }
+
+    function lockTools(on) {
+      els.tools.querySelectorAll('input').forEach((el) => { el.disabled = on; });
     }
 
     function drawAll() {
@@ -7022,6 +7525,7 @@ try {
       if (!left.length) return;
       const pick = left[CD.rand.int(left.length)];
       rolling = true;
+      lockTools(true);
       els.draw.disabled = true;
       els.now.classList.remove('muted');
       const steps = Math.min(10, left.length > 1 ? 10 : 0);
@@ -7035,6 +7539,7 @@ try {
       timers.push(setTimeout(() => {
         if (!life.on) return;
         rolling = false;
+        lockTools(false);
         timers = [];
         list.push(pick);
         drawAll();
@@ -7108,21 +7613,27 @@ try {
       els.reveal = ui.btn('정답 보기', reveal, 'primary big', { data: { fk: 'reveal' } });
       els.again = ui.btn('다시 하기', start, 'primary big', { data: { fk: 'again' } });
       els.bar = h('div', { class: 'play-bar' }, els.start, els.reveal, els.again);
-      root.replaceChildren(ui.page('사라진 낱말 찾기', [kit.backBtn()],
-        h('div', { class: 'tool-row' },
-          kit.chooser({ name: 'mem-set', label: '낱말 묶음', seg: false, value: set.key, options: setOptions(sets), onPick: (k) => { const s = sets.find((x) => x.key === k); if (s && canSet()) { set = s; runMemory.key = k; idle(); } } }),
-          kit.chooser({ name: 'mem-n', label: '낱말 수', seg: true, value: cfg.n, options: MEM_N.map((n) => ({ value: n, label: n + '개' })), onPick: (n) => { if (canSet()) { cfg.n = n; store.save(); idle(); } } }),
-          kit.chooser({ name: 'mem-sec', label: '외울 시간', seg: true, value: cfg.sec, options: MEM_SEC.map((s) => ({ value: s, label: s + '초' })), onPick: (s) => { if (canSet()) { cfg.sec = s; store.save(); idle(); } } }),
-          kit.chooser({ name: 'mem-mix', label: '자리', seg: true, value: cfg.mix ? 'mix' : 'keep', options: [{ value: 'keep', label: '자리 그대로' }, { value: 'mix', label: '자리 섞기' }], onPick: (v) => { if (canSet()) { cfg.mix = v === 'mix'; store.save(); } } }),
-          h('p', { class: 'help small teacher-only', text: '낱말을 정한 시간 동안 외우고, 다시 나타났을 때 무엇이 사라졌는지 맞혀요. ‘자리 섞기’를 고르면 더 어려워요. 스페이스 바로도 넘어가요.' })),
+      els.tools = h('div', { class: 'tool-row' },
+        kit.chooser({ name: 'mem-set', label: '낱말 묶음', seg: false, value: set.key, options: setOptions(sets), onPick: (k) => { const s = sets.find((x) => x.key === k); if (s && canSet()) { set = s; runMemory.key = k; idle(); } } }),
+        kit.chooser({ name: 'mem-n', label: '낱말 수', seg: true, value: cfg.n, options: MEM_N.map((n) => ({ value: n, label: n + '개' })), onPick: (n) => { if (canSet()) { cfg.n = n; store.save(); idle(); } } }),
+        kit.chooser({ name: 'mem-sec', label: '외울 시간', seg: true, value: cfg.sec, options: MEM_SEC.map((s) => ({ value: s, label: s + '초' })), onPick: (s) => { if (canSet()) { cfg.sec = s; store.save(); idle(); } } }),
+        kit.chooser({ name: 'mem-mix', label: '자리', seg: true, value: cfg.mix ? 'mix' : 'keep', options: [{ value: 'keep', label: '자리 그대로' }, { value: 'mix', label: '자리 섞기' }], onPick: (v) => { if (canSet()) { cfg.mix = v === 'mix'; store.save(); } } }),
+        h('p', { class: 'help small teacher-only', text: '낱말을 정한 시간 동안 외우고, 다시 나타났을 때 무엇이 사라졌는지 맞혀요. ‘자리 섞기’를 고르면 더 어려워요. 스페이스 바로도 넘어가요.' }));
+      root.replaceChildren(ui.page('사라진 낱말 찾기', [kit.backBtn()], els.tools,
         h('div', { class: 'stage-card' }, els.lead, els.big, els.grid, els.bar)));
       idle();
     }
     const canSet = () => phase === 'idle' || phase === 'answer';
     function show(which) { ['start', 'reveal', 'again'].forEach((k) => { els[k].hidden = !which.includes(k); }); }
 
+    function lockTools() {
+      const locked = !canSet();
+      els.tools.querySelectorAll('input, select').forEach((el) => { el.disabled = locked; });
+    }
+
     function idle() {
       phase = 'idle';
+      lockTools();
       const n = Math.min(cfg.n, set.words.length);
       els.lead.textContent = '낱말 ' + n + '개를 ' + cfg.sec + '초 동안 외워요';
       els.big.textContent = '';
@@ -7150,6 +7661,7 @@ try {
       shown = CD.rand.shuffle(set.words).slice(0, n);
       gone = shown[CD.rand.int(n)];
       phase = 'look';
+      lockTools();
       show([]);
       drawGrid(shown);
       endAt = performance.now() + cfg.sec * 1000;
@@ -7197,6 +7709,7 @@ try {
     function reveal() {
       if (phase !== 'ask') return;
       phase = 'answer';
+      lockTools();
       drawGrid(grid, { answer: true });
       els.lead.textContent = '사라진 낱말은 ‘' + gone + '’';
       show(['again']);
@@ -7369,6 +7882,7 @@ try {
   let count = 4;
   let ro = null;
   let wheel = null;
+  let chimeId = 0;
   let skipAbsent = true;       // 오늘 결석한 학생은 빼고 뽑기 (자리 뽑기처럼 모두 넣을 때는 끈다)
 
   function tabs(mode) {
@@ -7398,10 +7912,9 @@ try {
     const result = h('div', { class: 'pick-result', aria: { live: 'polite' } });
     const status = h('p', { class: 'help', style: { 'text-align': 'center' } });
     const side = h('div');
-    let lastPick = null;
     let spinning = false;
 
-    wheel = CD.createWheel({
+    const currentWheel = CD.createWheel({
       wrap, canvas, needle,
       reducedMotion: () => matchMedia('(prefers-reduced-motion: reduce)').matches,
       onTick: () => CD.sound.tick(),
@@ -7409,6 +7922,7 @@ try {
       onTap: () => spin(),
       onFling: (v) => spin(v),
     });
+    wheel = currentWheel;
 
     function paintSide() {
       const picks = store.state.pick.picks.slice(-12).reverse();
@@ -7420,12 +7934,12 @@ try {
             h('span', { class: 'count muted num', text: String(store.state.pick.picks.length - i) + '번째' })))))
           : CD.ui.empty('아직 뽑지 않았어요'),
         out.size ? h('div', { class: 'row-btns', style: { 'margin-top': '1rem' } },
-          CD.ui.btn('뺀 ' + out.size + '명 다시 넣기', () => { out.clear(); lastPick = null; result.replaceChildren(); refresh(); }, 'quiet')) : null].filter(Boolean));
+          CD.ui.btn('뺀 ' + out.size + '명 다시 넣기', () => { out.clear(); result.replaceChildren(); refresh(); }, 'quiet')) : null].filter(Boolean));
     }
 
     function refresh() {
       const names = pool().map((k) => k.name);
-      wheel.setLabels(names);
+      currentWheel.setLabels(names);
       hub.disabled = !names.length || spinning;
       status.textContent = names.length ? kids.length + '명 가운데 ' + names.length + '명이 돌림판에 있어요' : '모두 뽑혔어요. 뺀 사람을 다시 넣어 주세요.';
       paintSide();
@@ -7433,42 +7947,47 @@ try {
 
     async function spin(velocity) {
       const p = pool();
-      if (spinning || !p.length) return;
+      if (wheel !== currentWheel || spinning || !p.length) return;
       CD.sound.unlock();
       spinning = true;
       hub.disabled = true;
       result.replaceChildren();
       const index = CD.rand.int(p.length);
-      await wheel.spin({ index, seconds: SPIN, velocity });
+      const finished = await currentWheel.spin({ index, seconds: SPIN, velocity });
+      if (wheel !== currentWheel) return;
       spinning = false;
       hub.disabled = false;
-      wheel.highlight(index);
+      if (!finished) return;
+      currentWheel.highlight(index);
       CD.sound.stamp();
       const k = p[index];
-      lastPick = k;
       store.state.pick.picks.push({ name: k.name, at: Date.now() });
       store.save();
-      setTimeout(() => CD.sound.chime(), 350);
+      chimeId = setTimeout(() => CD.sound.chime(), 350);
       result.replaceChildren(h('span', { text: k.name }), CD.ui.doneStamp(store.state.pick.picks.length + '번째'));
       result.append(h('span', { class: 'row-btns', style: { 'font-size': '1rem', 'margin-left': '1rem' } },
-        CD.ui.btn('돌림판에서 빼기', () => { out.add(k.id); wheel.clearHighlight(); refresh(); result.replaceChildren(); }, 'primary'),
-        CD.ui.btn('그대로 두기', () => { wheel.clearHighlight(); result.replaceChildren(); }, 'quiet')));
+        CD.ui.btn('돌림판에서 빼기', () => { out.add(k.id); currentWheel.clearHighlight(); refresh(); result.replaceChildren(); }, 'primary'),
+        CD.ui.btn('그대로 두기', () => { currentWheel.clearHighlight(); result.replaceChildren(); }, 'quiet')));
       CD.ui.announce(k.name + ', 뽑혔어요.');
       paintSide();
     }
     hub.addEventListener('click', () => spin());
 
     const layout = () => {
+      if (wheel !== currentWheel) return;
       const r = box.getBoundingClientRect();
       if (r.width < 10) return;
       const d = Math.floor(Math.min(r.width - Math.max(16, r.width * 0.035) * 2, r.height - 4));
-      wheel.resize(Math.max(200, d));
+      currentWheel.resize(Math.max(200, d));
     };
     ro = new ResizeObserver(layout);
     ro.observe(box);
     body.append(h('div', { class: 'wheel-area' }, h('div', null, box, result, status), side));
     refresh();
-    if (document.fonts && document.fonts.load) document.fonts.load('650 24px "Pretendard Variable"', kids.map((k) => k.name).join('') + '뽑힘').then(() => wheel.draw()).catch(() => {});
+    if (document.fonts && document.fonts.load) {
+      document.fonts.load('650 24px "Pretendard Variable"', kids.map((k) => k.name).join('') + '뽑힘')
+        .then(() => { if (wheel === currentWheel) currentWheel.draw(); }).catch(() => {});
+    }
   }
 
   /* ---------- 순서 정하기 ---------- */
@@ -7536,12 +8055,12 @@ try {
     const absent = CD.absentIds ? CD.absentIds() : new Set();
     const away = all.filter((k) => absent.has(k.id));
     const kids = skipAbsent ? all.filter((k) => !absent.has(k.id)) : all;
-    const big = document.body.classList.contains('big');
     const awaySwitch = away.length ? h('label', { class: 'switch' },
       h('input', { type: 'checkbox', checked: skipAbsent, on: { change: (e) => { skipAbsent = e.target.checked; CD.refresh(); } } }),
       h('span', { class: 'track' }),
-      h('span', { text: '결석한 ' + (away.length <= 3 ? away.map((k) => k.name).join(', ') : away.length + '명') + ' 빼기' })) : null;
-    const page = CD.ui.page('뽑기', [CD.ui.btn(big ? '작게 보기' : '크게 보기', () => CD.setBig(!big), 'quiet')], h('div', { class: 'tool-row' }, tabs(mode), awaySwitch));
+      away.length <= 3 ? h('span', { class: 'teacher-only', text: '결석한 ' + away.map((k) => k.name).join(', ') + ' 빼기' }) : null,
+      h('span', { class: away.length <= 3 ? 'big-only' : '', text: '결석 ' + away.length + '명 빼기' })) : null;
+    const page = CD.ui.page('뽑기', [CD.ui.btn('크게 보기', () => CD.setBig(true), 'quiet teacher-only')], h('div', { class: 'tool-row' }, tabs(mode), awaySwitch));
     root.append(page);
     if (!all.length) {
       page.append(CD.ui.empty('학생 명단이 비어 있어요', '명단을 넣으면 돌림판과 모둠 나누기에 바로 쓰여요.', CD.ui.btn('학생 명단 넣기', () => CD.go('students'), 'primary')));
@@ -7564,8 +8083,11 @@ try {
     group: 'play',
     order: 310,
     render,
-    leave() { if (ro) { ro.disconnect(); ro = null; } wheel = null; },
-    resize() { if (ro) { /* ResizeObserver가 다시 잰다 */ } },
+    leave() {
+      if (ro) { ro.disconnect(); ro = null; }
+      if (wheel) { wheel.destroy(); wheel = null; }
+      clearTimeout(chimeId);
+    },
   });
 })(window.CD = window.CD || {});
 } catch (e) { setTimeout(() => { throw e; }); }
@@ -7587,6 +8109,7 @@ try {
   const run = { mode: 'down', total: 300, startAt: 0, elapsed: 0, running: false, ended: false };
   let tickId = 0;
   let view = null;
+  let chimeIds = [];
 
   const now = () => performance.now();
   function elapsedMs() { return run.elapsed + (run.running ? now() - run.startAt : 0); }
@@ -7603,14 +8126,18 @@ try {
     return s;
   }
 
+  function clearChimes() {
+    chimeIds.forEach(clearTimeout);
+    chimeIds = [];
+  }
+
   function loop() {
     if (run.mode === 'down' && run.running && remainingMs() <= 0 && !run.ended) {
       run.ended = true;
       run.elapsed = run.total * 1000;
       run.running = false;
       CD.sound.chime();
-      setTimeout(() => CD.sound.chime(), 700);
-      setTimeout(() => CD.sound.chime(), 1400);
+      chimeIds = [700, 1400].map((delay) => setTimeout(() => CD.sound.chime(), delay));
       CD.ui.toast('시간이 다 됐어요.');
       CD.ui.announce('시간이 다 됐어요.');
     }
@@ -7626,6 +8153,7 @@ try {
     view.digits.classList.toggle('is-over', run.mode === 'down' && run.ended);
     view.start.textContent = run.running ? '멈춤' : (elapsedMs() > 0 && !run.ended ? '이어서' : '시작');
     if (view.bar) view.bar.style.width = run.mode === 'down' ? (Math.max(0, Math.min(1, remainingMs() / (run.total * 1000))) * 100).toFixed(1) + '%' : '0%';
+    view.controls.forEach((el) => { if (el.disabled !== run.running) el.disabled = run.running; });
   }
 
   function toggle() {
@@ -7636,6 +8164,9 @@ try {
     paint();
   }
   function reset() {
+    clearChimes();
+    clearInterval(tickId);
+    tickId = 0;
     run.running = false;
     run.elapsed = 0;
     run.ended = false;
@@ -7666,10 +8197,11 @@ try {
   }
 
   function onKey(e) {
+    if (e.repeat || e.altKey || e.ctrlKey || e.metaKey || e.isComposing) return;
     if (document.querySelector('dialog[open]')) return;
     if (e.target.closest && e.target.closest('input, textarea, select')) return;
     if (e.key === ' ' && !(e.target.closest && e.target.closest('button'))) { e.preventDefault(); toggle(); }
-    if (e.key === 'r' || e.key === 'R') reset();
+    if (!run.running && (e.key === 'r' || e.key === 'R')) reset();
   }
 
   function render(root) {
@@ -7681,19 +8213,21 @@ try {
     const presets = run.mode === 'down' ? h('div', { class: 'row-btns' },
       PRESETS.map((sec) => CD.ui.btn(sec / 60 + '분', () => { setTotal(sec); CD.refresh(); }, run.total === sec ? 'primary' : 'quiet', { aria: { pressed: String(run.total === sec) } })),
       CD.ui.btn('직접 정하기', customForm, 'quiet')) : null;
+    const settings = h('div', { class: 'tool-row' }, mode, presets);
     view = {
       digits: h('p', { class: 'timer-digits', aria: { live: 'off' } }),
       start: CD.ui.btn('시작', toggle, 'primary big'),
       bar: run.mode === 'down' ? h('i', { style: { display: 'block', height: '100%', width: '100%', background: 'var(--ink)', 'border-radius': '6px', transition: 'width .1s linear' } }) : null,
+      controls: settings.querySelectorAll('input, button'),
     };
     const barWrap = view.bar ? h('div', { style: { height: '10px', background: '#eef0f2', 'border-radius': '6px', overflow: 'hidden', margin: '0.5rem auto 0', 'max-width': '46rem' } }, view.bar) : null;
-    root.append(CD.ui.page('타이머', [CD.ui.btn(document.body.classList.contains('big') ? '작게 보기' : '크게 보기', () => CD.setBig(!document.body.classList.contains('big')), 'quiet')],
-      h('div', { class: 'tool-row' }, mode, presets),
+    root.append(CD.ui.page('타이머', [CD.ui.btn('크게 보기', () => CD.setBig(true), 'quiet teacher-only')],
+      settings,
       h('div', { class: 'stage-card' },
         view.digits,
         barWrap,
         h('div', { class: 'play-bar' }, view.start, CD.ui.btn('처음으로', reset, 'big')),
-        h('p', { class: 'help small', style: { 'text-align': 'center', margin: '0.5rem auto 0' }, text: '스페이스바로 시작하고 멈춰요. R을 누르면 처음으로 돌아가요.' }))));
+        h('p', { class: 'help small teacher-only', style: { 'text-align': 'center', margin: '0.5rem auto 0' }, text: '스페이스바로 시작하고 멈춰요. 멈춘 상태에서 R을 누르면 처음으로 돌아가요.' }))));
     document.addEventListener('keydown', onKey);
     paint();
     if (run.running) startLoop();
@@ -7705,7 +8239,11 @@ try {
     group: 'play',
     order: 320,
     render,
-    leave() { document.removeEventListener('keydown', onKey); view = null; },
+    leave(changed) {
+      if (changed) clearChimes();
+      document.removeEventListener('keydown', onKey);
+      view = null;
+    },
   });
 })(window.CD = window.CD || {});
 } catch (e) { setTimeout(() => { throw e; }); }
@@ -7729,11 +8267,19 @@ try {
     s.qr.recent = [Object.assign({ at: Date.now() }, item)].concat(s.qr.recent.filter((r) => r.text !== item.text)).slice(0, 8);
     store.save();
   }
+  function saveQr(text, title) {
+    if (new TextEncoder().encode(text).length > 900) {
+      CD.ui.toast('너무 길어요. 900바이트(한글 약 300자)까지 QR로 만들 수 있어요.');
+      return false;
+    }
+    current = { text, title };
+    remember(current);
+    return true;
+  }
+
   /** 다른 화면에서 QR을 띄울 때 */
   CD.showQr = (text, title) => {
-    current = { text: String(text), title: String(title || '') };
-    remember(current);
-    CD.go('qr');
+    if (saveQr(String(text), String(title || ''))) CD.go('qr');
   };
 
   function render(root) {
@@ -7745,10 +8291,7 @@ try {
       if (e) e.preventDefault();
       const t = text.value.trim();
       if (!t) { CD.ui.toast('주소나 글을 넣어 주세요.'); text.focus(); return; }
-      if (new TextEncoder().encode(t).length > 900) { CD.ui.toast('너무 길어요. 900바이트(한글 약 300자)까지 QR로 만들 수 있어요.'); return; }
-      current = { text: t, title: title.value.trim() };
-      remember(current);
-      CD.refresh();
+      if (saveQr(t, title.value.trim())) CD.refresh();
     };
     const form = h('form', { class: 'qr-form teacher-only', on: { submit: make } },
       h('div', { class: 'field' }, h('label', { for: 'qrText', text: '주소나 글' }), text),
@@ -7776,8 +8319,7 @@ try {
         h('button', { type: 'button', class: 'text-btn', text: r.title || r.text, title: r.text, on: { click: () => { current = { text: r.text, title: r.title }; CD.refresh(); } } }),
         h('button', { type: 'button', class: 'icon-btn sm', aria: { label: (r.title || r.text) + ' 지우기' }, on: { click: () => { s.qr.recent = s.qr.recent.filter((x) => x !== r); if (current && current.text === r.text) current = null; store.save(); CD.refresh(); } } }, CD.icon('close')))))) : null;
 
-    const big = document.body.classList.contains('big');
-    root.append(CD.ui.page('QR 코드', [CD.ui.btn(big ? '작게 보기' : '크게 보기', () => CD.setBig(!big), 'quiet')],
+    root.append(CD.ui.page('QR 코드', [CD.ui.btn('크게 보기', () => CD.setBig(true), 'quiet teacher-only')],
       h('div', { class: 'qr-layout' },
         h('div', { class: 'qr-main' }, stage),
         h('div', { class: 'qr-aside teacher-only' }, form, linkChips, recent))));
@@ -7802,6 +8344,7 @@ try {
   const store = CD.store;
 
   let audio = null;   // { ctx, stream, analyser, buf }
+  let starting = null;
   let raf = 0;
   let level = 0;      // 부드럽게 만든 소리 크기 0~100
   let light = 'green';
@@ -7813,53 +8356,71 @@ try {
   let error = '';
 
   const LABEL = { green: '조용해요', yellow: '조금 커요', red: '너무 커요' };
+  const YELLOW = 45;
+  const RED = 70;
 
+  function threshold(base) {
+    return base - (store.state.quiet.sens - 5) * 5; // 1(둔하게) ~ 10(예민하게)
+  }
   function lightFor(v) {
-    const sens = store.state.quiet.sens; // 1(둔하게) ~ 10(예민하게)
-    const shift = (sens - 5) * 5;
-    if (v + shift >= 70) return 'red';
-    if (v + shift >= 45) return 'yellow';
+    if (v >= threshold(RED)) return 'red';
+    if (v >= threshold(YELLOW)) return 'yellow';
     return 'green';
   }
 
+  function stopTracks(stream) { stream.getTracks().forEach((t) => t.stop()); }
+
   async function start() {
-    if (audio) return;
+    if (audio || starting) return;
     error = '';
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { error = '이 브라우저에서는 마이크를 쓸 수 없어요.'; CD.refresh(); return; }
+    const request = Symbol();
+    starting = request;
+    CD.refresh();
+    let stream;
+    let ctx;
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+      stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+      if (starting !== request) { stopTracks(stream); return; }
       const Ctx = window.AudioContext || window.webkitAudioContext;
-      const ctx = new Ctx();
+      ctx = new Ctx();
       const src = ctx.createMediaStreamSource(stream);
       const analyser = ctx.createAnalyser();
       analyser.fftSize = 2048;
       src.connect(analyser);
       audio = { ctx, stream, analyser, buf: new Float32Array(analyser.fftSize) };
+      starting = null;
       level = 0;
+      light = want = 'green';
+      wantSince = 0;
       lastT = performance.now();
-      CD.refresh();
-      loop();
     } catch (e) {
+      if (stream) stopTracks(stream);
+      if (ctx) ctx.close().catch(() => {});
+      if (starting !== request) return;
+      starting = null;
       error = e && e.name === 'NotAllowedError' ? '마이크를 쓰도록 허락해 주세요. 주소창의 마이크 표시에서 허락할 수 있어요.'
         : e && e.name === 'NotFoundError' ? '마이크를 찾지 못했어요. 마이크가 연결돼 있는지 확인해 주세요.'
           : '마이크를 켜지 못했어요.';
-      CD.refresh();
     }
+    CD.refresh();
+    if (audio) loop();
   }
 
   function stop() {
+    starting = null;
     cancelAnimationFrame(raf);
     raf = 0;
     if (audio) {
-      audio.stream.getTracks().forEach((t) => t.stop());
+      stopTracks(audio.stream);
       audio.ctx.close().catch(() => {});
       audio = null;
     }
   }
 
   function loop() {
-    raf = requestAnimationFrame(loop);
     if (!audio) return;
+    raf = requestAnimationFrame(loop);
     audio.analyser.getFloatTimeDomainData(audio.buf);
     let sum = 0;
     for (let i = 0; i < audio.buf.length; i++) sum += audio.buf[i] * audio.buf[i];
@@ -7872,7 +8433,7 @@ try {
     if (light === 'green') quietMs += now - lastT;
     lastT = now;
     if (next !== want) { want = next; wantSince = now; }
-    if (want !== light && (now - wantSince >= 600 || !light)) { light = want; paintLight(); }
+    if (want !== light && now - wantSince >= 600) { light = want; paintLight(); }
     if (els) {
       els.meter.style.setProperty('width', Math.round(level) + '%');
       const sec = Math.floor(quietMs / 1000);
@@ -7888,30 +8449,40 @@ try {
 
   function render(root) {
     const s = store.state;
-    const big = document.body.classList.contains('big');
     const lamp = (c) => h('span', { class: 'lamp ' + c });
     const box = h('div', { class: 'signal', role: 'img', aria: { label: '조용히 신호등' } }, lamp('red'), lamp('yellow'), lamp('green'));
     const word = h('p', { class: 'signal-word', aria: { live: 'polite' } });
     const meter = h('span', { class: 'meter-fill' });
+    const yellow = h('i', { class: 'mark y' });
+    const red = h('i', { class: 'mark r' });
+    const paintMarks = () => { yellow.style.left = threshold(YELLOW) + '%'; red.style.left = threshold(RED) + '%'; };
     const timer = h('b', { class: 'num', text: '0분 00초' });
     els = { box, word, meter, timer };
-    const sens = h('input', { type: 'range', min: 1, max: 10, step: 1, value: s.quiet.sens, aria: { label: '민감도' }, on: { input: (e) => { s.quiet.sens = Number(e.target.value); store.save(); light = ''; } } });
+    const sens = h('input', { type: 'range', min: 1, max: 10, step: 1, value: s.quiet.sens, aria: { label: '민감도' }, on: { input: (e) => {
+      s.quiet.sens = Number(e.target.value);
+      store.save();
+      paintMarks();
+      light = want = lightFor(level);
+      wantSince = performance.now();
+      paintLight();
+    } } });
     root.append(CD.ui.page('조용히 신호등', [
-      audio ? CD.ui.btn('멈추기', () => { stop(); CD.refresh(); }) : CD.ui.btn('시작', start, 'primary'),
+      audio ? CD.ui.btn('멈추기', () => { stop(); CD.refresh(); }) : CD.ui.btn(starting ? '마이크를 켜는 중이에요' : '시작', start, 'primary', { disabled: !!starting }),
       CD.ui.btn('시간 다시 재기', () => { quietMs = 0; }, 'quiet teacher-only'),
-      CD.ui.btn(big ? '작게 보기' : '크게 보기', () => CD.setBig(!big), 'quiet'),
+      CD.ui.btn('크게 보기', () => CD.setBig(true), 'quiet teacher-only'),
     ],
     h('div', { class: 'quiet-stage' },
       box,
       h('div', { class: 'quiet-info' },
         word,
-        h('div', { class: 'meter', aria: { hidden: 'true' } }, meter, h('i', { class: 'mark y' }), h('i', { class: 'mark r' })),
+        h('div', { class: 'meter', aria: { hidden: 'true' } }, meter, yellow, red),
         h('p', { class: 'quiet-time' }, '조용히 지낸 시간 ', timer),
         error ? h('p', { class: 'help', text: error }) : null)),
     h('div', { class: 'tool-row teacher-only', style: { 'margin-top': '1.2rem' } },
       h('label', { class: 'sens' }, h('span', { text: '민감도' }), h('small', { text: '둔하게' }), sens, h('small', { text: '예민하게' }))),
     h('p', { class: 'help small teacher-only', text: '소리는 녹음하지 않고 이 브라우저 안에서 크기만 재요. 아무 데도 보내지 않아요. 교실이 조용한데 노랑이 자주 뜨면 민감도를 낮추세요.' })));
     paintLight();
+    paintMarks();
   }
 
   CD.modules.register({
@@ -7937,6 +8508,9 @@ try {
   const h = CD.h;
   const D = CD.date;
   const store = CD.store;
+  const B = CD.backupFile;
+  let updateBackupStatus = null;
+  B.onChange(() => { if (updateBackupStatus) updateBackupStatus(); });
 
   const FEATURE_INFO = {
     attendance: '날마다 결석·지각·조퇴·결과, 달별로 모아 보기',
@@ -7982,8 +8556,7 @@ try {
 
   /** 자동 백업 파일 (크롬·엣지·웨일) */
   function autoBackup() {
-    const B = CD.backupFile;
-    const st = B ? B.status() : { supported: false };
+    const st = B.status();
     const box = h('div', { class: 'auto-backup' }, h('h3', { text: '자동 백업 파일' }));
     if (!st.supported) {
       box.append(h('p', { class: 'help small', text: '이 브라우저에서는 자동 백업 파일을 쓸 수 없어요. 크롬, 엣지, 웨일에서 열면 쓸 수 있어요. 그때까지는 아래 ‘백업 파일 저장’을 자주 눌러 주세요.' }));
@@ -7991,7 +8564,7 @@ try {
     }
     if (st.active) {
       box.append(...[
-        h('p', { class: 'help' }, h('b', { text: '자동 백업 중이에요. ' }), '‘' + st.name + '’에 저장해요' + (st.lastAt ? ' · 마지막 저장 ' + when(st.lastAt) : '') + '.'),
+        h('p', { class: 'help' }, h('b', { text: st.failed ? '자동 백업에 실패했어요. ' : '자동 백업 중이에요. ' }), '‘' + st.name + '’' + (st.lastAt ? ' · 마지막 저장 ' + when(st.lastAt) : '') + '.'),
         st.failed ? h('p', { class: 'help small', text: '마지막에 파일에 쓰지 못했어요. 파일이 옮겨졌거나 지워졌다면 새 자동 백업 파일을 다시 정해 주세요.' }) : null,
         h('div', { class: 'row-btns' }, CD.ui.btn('지금 저장', () => B.saveNow()), CD.ui.btn('다른 파일로 바꾸기', () => B.create(), 'quiet'), CD.ui.btn('그만 쓰기', () => B.stop(), 'quiet')),
       ].filter(Boolean));
@@ -8010,30 +8583,87 @@ try {
     return box;
   }
 
-  function saveBackup() {
-    CD.download(store.backupName(), store.exportText(), 'application/json');
-    store.markBackedUp();
-    CD.ui.toast('백업 파일을 저장했어요. USB나 클라우드에 옮겨 두면 다른 컴퓨터에서도 되살릴 수 있어요.');
-    CD.refresh();
+  function replaceFailed() {
+    CD.ui.toast('바로 전 자료를 남기고 바꾸지 못했어요. 이 브라우저의 저장 공간을 확인해 주세요.');
   }
 
-  function restore(file) {
+  async function restore(file) {
     if (!file) return;
     if (file.size > 10 * 1024 * 1024) { CD.ui.toast('파일이 너무 커요. 이 대시보드에서 저장한 백업 파일을 골라 주세요.'); return; }
-    file.text().then(async (text) => {
-      const next = store.parseBackup(text);
-      if (!next) { CD.ui.toast('학급 대시보드 백업 파일이 아니에요. 다른 파일을 골라 주세요.'); return; }
+    let text;
+    try { text = await file.text(); } catch (e) { CD.ui.toast('파일을 읽지 못했어요.'); return; }
+    const next = store.parseBackup(text);
+    if (!next) { CD.ui.toast('학급 대시보드 백업 파일이 아니에요. 다른 파일을 골라 주세요.'); return; }
+    const ok = await CD.ui.confirm({
+      title: '백업 파일로 되살리기',
+      body: '‘' + next.profile.title + '’ 백업(학생 ' + next.students.length + '명)으로 바꿀까요? 지금 자료는 설정에서 되돌릴 수 있어요. 자동 백업을 쓰고 있다면 기존 파일 연결은 끊겨요.',
+      ok: '되살리기', danger: true,
+    });
+    if (!ok) return;
+    if (!store.replace(next)) { replaceFailed(); return; }
+    CD.ui.toast('백업 파일로 되살렸어요.');
+    CD.go('home');
+  }
+
+  function previousBackup() {
+    const prev = store.previous();
+    if (!prev) return null;
+    const reasons = {
+      restore: '백업 파일을 불러오기 전', 'auto-restore': '자동 백업 파일을 불러오기 전',
+      sample: '예시를 지우기 전', 'new-year': '새 학년도를 시작하기 전', undo: '되돌리기 전',
+    };
+    const desc = reasons[prev.reason] || '바로 전';
+    const undo = async () => {
       const ok = await CD.ui.confirm({
-        title: '백업 파일로 되살리기',
-        body: '‘' + next.profile.title + '’ 백업(학생 ' + next.students.length + '명)으로 바꿀까요? 지금 이 컴퓨터에 있는 자료는 백업 파일 내용으로 바뀌어요.',
-        ok: '되살리기',
-        danger: true,
+        title: '바로 전 상태로 되돌리기',
+        body: desc + ' 자료로 되돌릴까요? 지금 자료는 다시 되돌릴 수 있게 남겨요. 자동 백업을 쓰고 있다면 기존 파일 연결은 끊겨요.',
+        ok: '되돌리기', danger: true,
       });
       if (!ok) return;
-      store.replace(next);
-      CD.ui.toast('백업 파일로 되살렸어요.');
+      if (!store.restorePrevious()) { replaceFailed(); return; }
+      CD.ui.toast('바로 전 자료로 돌아왔어요.');
       CD.go('home');
-    }).catch(() => CD.ui.toast('파일을 읽지 못했어요.'));
+    };
+    return h('div', { class: 'row-btns' }, CD.ui.btn('바로 전 상태로 되돌리기', undo), h('p', { class: 'help small', text: desc + ' 자료 · ' + when(prev.at) }));
+  }
+
+  function unreadableBackups() {
+    const copies = store.unreadableCopies();
+    if (!copies.length) return null;
+    return h('div', { class: 'auto-backup' },
+      h('h3', { text: '읽지 못한 옛 자료' }),
+      h('p', { class: 'help small', text: '읽지 못한 자료도 원래 내용 그대로 파일로 받아 둘 수 있어요.' }),
+      copies.map(({ key, at }, i) => h('div', { class: 'row-btns' },
+        h('span', { class: 'help', text: '자료 ' + (i + 1) + (at ? ' · ' + when(at) : '') }),
+        CD.ui.btn('내려받기', () => {
+          const text = store.unreadableText(key);
+          if (text === null) { CD.ui.toast('이 자료를 읽지 못했어요.'); return; }
+          CD.download('학급대시보드-읽지못한자료-' + (at || i + 1) + '.txt', text, 'text/plain;charset=utf-8');
+        }, 'quiet sm', { aria: { label: '읽지 못한 자료 ' + (i + 1) + ' 내려받기' } }),
+        CD.ui.btn('지우기', async () => {
+          const ok = await CD.ui.confirm({ title: '읽지 못한 자료 지우기', body: '이 자료를 브라우저에서 지울까요? 남겨 둘 내용이라면 먼저 파일로 내려받아 주세요.', ok: '지우기', danger: true });
+          if (!ok) return;
+          if (!store.removeUnreadable(key)) { CD.ui.toast('읽지 못한 자료를 지우지 못했어요.'); return; }
+          CD.refresh();
+        }, 'quiet sm', { aria: { label: '읽지 못한 자료 ' + (i + 1) + ' 지우기' } }))));
+  }
+
+  async function startNewYear(v) {
+    const ok = await CD.ui.confirm({
+      title: '지난 학년도 백업 받기',
+      body: '먼저 백업 파일을 받아 주세요. 파일을 받은 뒤 새 학년도를 시작하면 지난 학년도 학생 명단과 기록을 비워요. 자동 백업을 쓰고 있다면 기존 파일 연결은 끊겨요.',
+      beforeOk: { label: '백업 파일 저장', run: B.download, required: true },
+      ok: '백업을 받았어요. 새로 시작하기', danger: true,
+    });
+    if (!ok) return;
+    const started = store.startNewYear({
+      title: v.title.slice(0, 40), year: v.year.slice(0, 20),
+      timetable: v.keep.includes('timetable') || v.keep.includes('subjects'), timetableSubjects: v.keep.includes('subjects'),
+      links: v.keep.includes('links'), roles: v.keep.includes('roles'), games: v.keep.includes('games'),
+    });
+    if (!started) { replaceFailed(); return; }
+    CD.ui.toast('새 학년도를 시작했어요. 학생 명단부터 넣어 주세요.');
+    CD.go('students');
   }
 
   function newYear() {
@@ -8041,7 +8671,7 @@ try {
     const thisYear = new Date().getFullYear();
     CD.ui.form({
       title: '새 학년도 시작하기',
-      submit: '백업하고 새로 시작',
+      submit: '백업 받으러 가기',
       fields: [
         { name: 'title', label: '새 대시보드 이름', value: s.profile.title, required: true, placeholder: '예: 4학년 1반' },
         { name: 'year', label: '학년도', value: (new Date().getMonth() >= 10 ? thisYear + 1 : thisYear) + '학년도' },
@@ -8053,39 +8683,28 @@ try {
           { value: 'games', label: '게임 문제' },
         ] },
       ],
-      onSubmit(v) {
-        // 지우기 전에 지금 자료를 백업 파일로 먼저 남긴다
-        CD.download(store.backupName(), store.exportText(), 'application/json');
-        store.startNewYear({
-          title: v.title.slice(0, 40), year: v.year.slice(0, 20),
-          timetable: v.keep.includes('timetable') || v.keep.includes('subjects'), timetableSubjects: v.keep.includes('subjects'),
-          links: v.keep.includes('links'), roles: v.keep.includes('roles'), games: v.keep.includes('games'),
-        });
-        CD.ui.toast('지난 자료는 백업 파일로 저장하고 새 학년도를 시작했어요. 학생 명단부터 넣어 주세요.');
-        CD.go('students');
-      },
+      onSubmit(v) { queueMicrotask(() => startNewYear(v)); },
     });
   }
 
   function render(root) {
     const s = store.state;
-    const title = h('input', { type: 'text', id: 'setTitle', maxlength: 40, value: s.profile.title });
-    const year = h('input', { type: 'text', id: 'setYear', maxlength: 20, value: s.profile.year });
-    const motto = h('input', { type: 'text', id: 'setMotto', maxlength: 60, value: s.profile.motto, placeholder: '예: 서로 돕고 함께 웃는 반' });
-    const saveProfile = () => {
-      s.profile.title = title.value.trim().slice(0, 40) || '우리 반';
-      s.profile.year = year.value.trim().slice(0, 20);
-      s.profile.motto = motto.value.trim().slice(0, 60);
+    const profileInput = (name, id, maxlength, placeholder) => h('input', { type: 'text', name, id, maxlength, value: s.profile[name], placeholder });
+    const saveProfile = (e) => {
+      if (e.isComposing) return;
+      const { name, value, maxLength } = e.target;
+      const next = value.trim().slice(0, maxLength) || (name === 'title' ? '우리 반' : '');
+      if (s.profile[name] === next) return;
+      s.profile[name] = next;
       store.save();
-      CD.ui.toast('이름과 급훈을 저장했어요.');
     };
     const profile = h('section', { class: 'section' },
       h('h2', { text: '대시보드 이름과 급훈' }),
-      h('form', { class: 'form-grid ruled', style: { 'padding-top': '1rem' }, on: { submit: (e) => { e.preventDefault(); saveProfile(); } } },
-        h('div', { class: 'field' }, h('label', { for: 'setTitle', text: '이름 (목차 맨 위에 보여요)' }), title),
-        h('div', { class: 'field' }, h('label', { for: 'setYear', text: '학년도' }), year),
-        h('div', { class: 'field', style: { 'grid-column': '1 / -1' } }, h('label', { for: 'setMotto', text: '급훈 (오늘 화면 가운데에 보여요)' }), motto),
-        h('div', { class: 'row-btns', style: { 'grid-column': '1 / -1' } }, h('button', { type: 'submit', class: 'btn primary', text: '저장' }))));
+      h('form', { class: 'form-grid ruled', style: { 'padding-top': '1rem' }, on: { input: saveProfile, compositionend: saveProfile, submit: (e) => e.preventDefault() } },
+        h('div', { class: 'field' }, h('label', { for: 'setTitle', text: '이름 (목차 맨 위에 보여요)' }), profileInput('title', 'setTitle', 40)),
+        h('div', { class: 'field' }, h('label', { for: 'setYear', text: '학년도' }), profileInput('year', 'setYear', 20)),
+        h('div', { class: 'field', style: { 'grid-column': '1 / -1' } }, h('label', { for: 'setMotto', text: '급훈 (오늘 화면 가운데에 보여요)' }), profileInput('motto', 'setMotto', 60, '예: 서로 돕고 함께 웃는 반')),
+        h('p', { class: 'help small', style: { 'grid-column': '1 / -1' }, text: '적는 대로 저장해요.' })));
 
     // 자료가 어디에 남는지 설정 맨 위에서 먼저 알린다. 바깥 전송은 index.html의 보안 규칙(CSP)이 막는다
     const local = h('section', { class: 'section' },
@@ -8125,13 +8744,19 @@ try {
         h('label', { class: 'switch' }, soundInput, h('span', { class: 'track' }), h('span', { text: '도장, 돌림판, 게임, 타이머 소리 내기' }))));
 
     const file = h('input', { type: 'file', accept: '.json,application/json', hidden: true, on: { change: (e) => { restore(e.target.files[0]); e.target.value = ''; } } });
+    const lastBackup = h('p', { class: 'help small', text: ago(s.meta.lastBackupAt) });
+    const auto = h('div', null, autoBackup());
+    updateBackupStatus = () => {
+      lastBackup.textContent = ago(store.state.meta.lastBackupAt);
+      auto.replaceChildren(autoBackup());
+    };
     const backup = h('section', { class: 'section' },
       h('h2', { text: '백업과 복원' }),
       h('div', { class: 'ruled', style: { 'padding-top': '0.8rem', display: 'grid', gap: '0.8rem' } },
         h('p', { class: 'help', text: '자료는 이 컴퓨터의 브라우저에만 저장돼요. 백업 파일에는 출결, 관찰 기록, 평가 결과도 들어 있으니 안전한 곳에 두세요. 학교 컴퓨터는 다시 켜면 지워지기도 하니 일주일에 한 번쯤 백업 파일을 저장해 두세요. 다른 컴퓨터에서는 ‘백업 파일 불러오기’로 똑같이 되살려요.' }),
-        h('p', { class: 'help small', text: ago(s.meta.lastBackupAt) }),
-        h('div', { class: 'row-btns' }, CD.ui.btn('백업 파일 저장', saveBackup, 'primary'), CD.ui.btn('백업 파일 불러오기', () => file.click()), file),
-        autoBackup()));
+        lastBackup,
+        h('div', { class: 'row-btns' }, CD.ui.btn('백업 파일 저장', B.download, 'primary'), CD.ui.btn('백업 파일 불러오기', () => file.click()), file),
+        previousBackup(), unreadableBackups(), auto));
 
     const year2 = h('section', { class: 'section' },
       h('h2', { text: '새 학년도' }),
@@ -8148,7 +8773,7 @@ try {
     root.append(CD.ui.page('설정', [], h('div', { class: 'settings' }, local, profile, features, neis, sound, backup, year2, about)));
   }
 
-  CD.modules.register({ id: 'settings', title: '설정', group: 'manage', order: 999, always: true, bottom: true, render });
+  CD.modules.register({ id: 'settings', title: '설정', group: 'manage', order: 999, always: true, bottom: true, render, leave() { updateBackupStatus = null; } });
 })(window.CD = window.CD || {});
 } catch (e) { setTimeout(() => { throw e; }); }
 
