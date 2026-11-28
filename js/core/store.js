@@ -43,7 +43,7 @@
       budget: { base: 0, entries: [] },
       events: [],
       links: [],
-      games: { chosung: [], ox: [], updown: { min: 1, max: 100 }, ten: { target: 10 } },
+      games: { chosung: [], ox: [], updown: { min: 1, max: 100 }, ten: { target: 10 }, speed: { sec: 90, set: '' }, bingo: { max: 50 }, memory: { n: 9, sec: 10, mix: false }, tap: { n: 25 } },
       pick: { picks: [] },
       timer: { last: 300 },
       prefs: { sound: true },
@@ -229,6 +229,13 @@
     s.games.updown = { min: Math.round(Number(ud.min) || 1), max: Math.round(Number(ud.max) || 100) };
     if (s.games.updown.max <= s.games.updown.min) s.games.updown = { min: 1, max: 100 };
     s.games.ten = { target: CD.clamp(Math.round(Number(obj(gm.ten).target) || 10), 3, 60) };
+    const oneOf = (v, list, d) => (list.includes(Number(v)) ? Number(v) : d);
+    const sp = obj(gm.speed);
+    s.games.speed = { sec: oneOf(sp.sec, [60, 90, 120, 180], 90), set: str(sp.set, 40) };
+    s.games.bingo = { max: oneOf(obj(gm.bingo).max, [25, 50, 75], 50) };
+    const mm = obj(gm.memory);
+    s.games.memory = { n: oneOf(mm.n, [6, 9, 12], 9), sec: oneOf(mm.sec, [5, 10, 15, 20], 10), mix: mm.mix === true };
+    s.games.tap = { n: oneOf(obj(gm.tap).n, [16, 25], 25) };
     s.pick = { picks: arr(obj(raw.pick).picks).map((x) => ({ name: str(x && x.name, 30), at: Number(x && x.at) || Date.now() })).filter((x) => x.name).slice(-200) };
     s.timer = { last: CD.clamp(Math.round(Number(obj(raw.timer).last) || 300), 5, 3 * 3600) };
     s.prefs = { sound: obj(raw.prefs).sound !== false };

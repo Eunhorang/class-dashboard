@@ -652,6 +652,60 @@ body.big .view-games .tool-row.teacher-only + .stage-card { border-top: 0; }
 .record-list li { display: grid; grid-template-columns: 2rem minmax(0, 1fr) auto auto; gap: 0.75rem; align-items: center; padding: 0.55rem 0.3rem; border-bottom: 1px solid var(--rule); font-size: 1.1rem; font-weight: 700; }
 .record-list .d { color: var(--ink-3); font-weight: 600; font-variant-numeric: tabular-nums; }
 
+/* ---------- 게임 더하기(games-more.js) ---------- */
+/* 스피드 퀴즈·순서대로 누르기: 남은 시간 / 걸린 시간 */
+.speed-time { text-align: center; font-size: clamp(2.4rem, 5vw, 3.6rem); font-weight: 800; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; line-height: 1.1; padding-top: 0.4rem; }
+.speed-time.is-low { color: var(--ink); text-decoration: underline; text-decoration-thickness: 4px; text-underline-offset: 0.18em; text-decoration-color: var(--ink-3); }
+.speed-result { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.5rem; max-width: 52rem; margin: 1.2rem auto 0; border-top: 1px solid var(--rule); padding-top: 1rem; }
+.speed-result h3 { font-size: 1rem; font-weight: 800; color: var(--ink-3); margin-bottom: 0.3rem; }
+.speed-result p { font-size: 1.2rem; font-weight: 700; line-height: 1.6; }
+/* 가위바위보 */
+.rps-call { text-align: center; font-size: clamp(4rem, 12vw, 10rem); font-weight: 800; line-height: 1; min-height: 0; }
+.rps-call:empty { display: none; }
+.rps-pick { display: grid; place-items: center; min-height: clamp(9rem, 26vw, 16rem); color: var(--ink); }
+.rps-pick .i { width: clamp(9rem, 26vw, 16rem); height: clamp(9rem, 26vw, 16rem); stroke-width: 1.4; }
+.rps-pick.is-new .i { animation: stamp-press 0.45s var(--ease-expo) both; }
+.rps-word { text-align: center; font-size: clamp(2.4rem, 6vw, 4.4rem); font-weight: 800; line-height: 1.2; min-height: 1.2em; }
+body.big .rps-word { font-size: clamp(3.4rem, 8vw, 6rem); }
+.game-records { margin-top: 2.4rem; }
+.tap-lead { display: flex; justify-content: center; align-items: center; gap: 0.6rem; }
+body.big .view-games .stage-card.bingo-stage { display: grid; align-content: center; }
+.rps-log { text-align: center; color: var(--ink-3); font-weight: 600; padding-top: 0.6rem; min-height: 1.6rem; }
+/* 빙고 숫자 부르기 */
+.bingo-stage { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); gap: 2rem; align-items: center; }
+.bingo-now { text-align: center; font-size: clamp(6rem, 17vw, 14rem); font-weight: 800; line-height: 1; letter-spacing: -0.04em; }
+.bingo-board { display: grid; grid-template-columns: repeat(10, minmax(0, 1fr)); gap: 0.3rem; font-weight: 700; }
+.bingo-board.cols-5 { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 0.5rem; font-size: 1.5rem; }
+.bingo-board span { display: grid; place-items: center; aspect-ratio: 1; border: 1.5px solid var(--rule); border-radius: 50%; color: var(--ink-3); font-size: 1.05em; }
+.bingo-board .is-called { border: 2.5px solid var(--stamp); color: var(--stamp); }
+.bingo-board .is-last { background: var(--ink); border-color: var(--ink); color: #fff; }
+/* 사라진 낱말 찾기 */
+.mem-big { text-align: center; font-size: clamp(3rem, 8vw, 6rem); font-weight: 800; }
+.mem-big:empty { display: none; }
+.mem-grid { display: grid; grid-template-columns: repeat(var(--cols, 3), minmax(0, 1fr)); gap: 0.7rem; max-width: 60rem; margin: 1rem auto 0; }
+.mem-cell { display: grid; place-items: center; min-height: 5.5rem; padding: 0.4rem; border: 1.5px solid var(--rule); border-radius: 8px; font-size: clamp(1.6rem, 3.4vw, 2.6rem); font-weight: 800; text-align: center; word-break: keep-all; }
+.mem-cell.is-gone { border-style: dashed; border-color: var(--ink-3); color: var(--dim); }
+.mem-cell.is-answer { border: 2.5px solid var(--stamp); color: var(--stamp); }
+.mem-cell.is-answer b { animation: stamp-press 0.45s var(--ease-expo) both; display: inline-block; }
+/* 순서대로 누르기 */
+.tap-grid { display: grid; grid-template-columns: repeat(var(--cols, 5), minmax(0, 1fr)); gap: 0.5rem; max-width: 40rem; margin: 1rem auto 0; }
+.tap-cell { appearance: none; aspect-ratio: 1; border: 1.5px solid var(--ink); border-radius: 8px; background: var(--paper); color: var(--ink); font: inherit; font-size: clamp(1.6rem, 4vw, 2.6rem); font-weight: 800; cursor: pointer; touch-action: manipulation; }
+.tap-cell:hover { background: var(--paper-2); }
+.tap-cell.is-hit { border-color: var(--rule); color: var(--dim); background: var(--paper-2); cursor: default; }
+.tap-cell:focus-visible { outline: 2.5px solid var(--blue); outline-offset: 2px; }
+body.big .speed-time { font-size: clamp(3rem, 6vw, 5rem); }
+body.big .bingo-now { font-size: clamp(8rem, 22vw, 18rem); }
+body.big .bingo-board.cols-5 { font-size: 2rem; }
+body.big .mem-cell { min-height: 8rem; font-size: clamp(2.2rem, 4.4vw, 3.6rem); }
+body.big .tap-grid { max-width: min(80vh, 56rem); }
+body.big .rps-pick, body.big .rps-pick .i { min-height: clamp(12rem, 34vh, 22rem); height: clamp(12rem, 34vh, 22rem); width: auto; }
+body.big .rps-pick .i { width: clamp(12rem, 34vh, 22rem); }
+@media (max-width: 860px) {
+  .bingo-stage { grid-template-columns: minmax(0, 1fr); gap: 1rem; }
+  .speed-result { grid-template-columns: minmax(0, 1fr); }
+  .mem-cell { min-height: 4rem; }
+}
+
 /* 돌림판(빙글빙글 돌림판에서 가져옴) */
 .wheel-area { display: grid; grid-template-columns: minmax(0, 1fr) minmax(16rem, 22rem); gap: 2rem; align-items: start; }
 .wheel-box { display: grid; place-items: center; height: min(70vh, 44rem); }

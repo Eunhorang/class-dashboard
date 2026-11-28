@@ -2,6 +2,7 @@
  * 학급 대시보드 — 게임
  * 교실 TV에 띄워 반 전체가 함께 하는 게임 넷: 초성 퀴즈, 업다운 숫자 맞히기, 10초 멈추기, OX 퀴즈.
  * 주소는 #/games(목록)와 #/games/chosung · updown · ten · ox.
+ * 다른 파일(games-more.js)이 CD.gamesKit.add({ id, title, desc, run(root) })로 게임을 더 붙인다.
  * 낱말·문제 묶음, 숫자 범위, 목표 시간은 저장한다. 10초 멈추기 기록은 이 창을 닫으면 사라진다.
  */
 (function (CD) {
@@ -17,6 +18,7 @@
     { id: 'ten', title: '10초 멈추기', desc: '숫자가 숨은 뒤에도 속으로 세어서 정한 시간에 딱 맞춰 멈춰요.' },
     { id: 'ox', title: 'OX 퀴즈', desc: '문장을 읽고 맞으면 O, 틀리면 X를 골라요.' },
   ];
+  const EXTRA = []; // games-more.js 같은 파일이 붙인 게임
 
   /* ---------- 떠날 때 치울 것 ----------
    * 문서에 붙인 키 듣기, requestAnimationFrame 같은 것을 여기 모아 두고 leave()에서 한꺼번에 푼다. */
@@ -152,7 +154,7 @@
     root.append(ui.page('게임', [],
       h('div', { class: 'section' },
         h('p', { class: 'help', text: '교실 TV에 띄우고 반 전체가 함께 해요. 크게 보기로 보면 더 잘 보여요.' })),
-      h('ul', { class: 'game-list' }, GAMES.map((g) => h('li', null,
+      h('ul', { class: 'game-list' }, GAMES.concat(EXTRA).map((g) => h('li', null,
         h('a', { href: '#/games/' + g.id }, h('b', { text: g.title }), h('span', { text: g.desc })))))));
   }
 
@@ -940,6 +942,13 @@
     paint();
   }
 
+  /* ---------- 다른 파일에서 게임을 더 붙일 때 쓰는 도구 ---------- */
+  CD.gamesKit = {
+    add(def) { if (def && def.id && !EXTRA.some((g) => g.id === def.id)) EXTRA.push(def); },
+    onCleanup, lifetime, listenKeys, isSpace, moveFocus, setOff, focusKey, giveFocusBack,
+    backBtn, chooser, secs,
+  };
+
   /* ---------- 등록 ---------- */
   CD.modules.register({
     id: 'games',
@@ -953,7 +962,11 @@
       if (sub === 'chosung' || sub === 'ox') runQuiz(root, sub);
       else if (sub === 'updown') runUpdown(root);
       else if (sub === 'ten') runTen(root);
-      else renderList(root);
+      else {
+        const extra = EXTRA.find((g) => g.id === sub);
+        if (extra) extra.run(root);
+        else renderList(root);
+      }
     },
     leave() {
       cleanup();
