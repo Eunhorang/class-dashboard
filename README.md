@@ -63,19 +63,29 @@ python3 -m http.server 4395 --directory class-dashboard
 
 | 파일 | 내용 |
 | --- | --- |
-| `index.html` | 왼쪽 목차와 본문 틀, 창, 알림 |
+| `index.html` | 왼쪽 목차와 본문 틀, 창, 알림, 스크립트가 오기 전에 보이는 뼈대 |
 | `css/style.css` | 색, 글자 크기, 괘선과 도장, 화면 크기별 배치 |
 | `js/core/` | 저장(`store.js`), 자동 백업 파일과 백업 알림(`backup.js`), QR 만들기(`qrcode.js`), 화면 부품과 도장판(`ui.js`), 날짜·난수(`util.js`), 한국어(`korean.js`), 소리(`sound.js`), 돌림판(`wheel.js`) |
 | `js/app.js` | 목차, 화면 오가기, 기능 켜고 끄기, 크게 보기 |
 | `js/modules/` | 기능 하나에 파일 하나(오늘, 시간표, 급식, 알림장, 출결, 체크, 아침독서, 1인1역, 칭찬 온도계, 명단, 학생 한 장, 자리 배치, 관찰 기록, 평가, 운영비, 행사, 사이트, 게임, 뽑기, 타이머, QR 코드, 조용히 신호등, 설정) |
+| `js/app.bundle.js` | `tools/build.mjs`가 위 `js/` 원본 35개를 순서대로 묶은 파일. 브라우저는 이 파일 하나만 받아요. 직접 고치지 않아요 |
 | `js/data/quiz-bank.js` | 게임의 준비된 묶음(3~4학년 초성 낱말과 OX 문제). 묶음을 더하거나 문제를 고칠 때 이 파일을 고쳐요 |
-| `sw.js` | 인터넷이 끊겨도 열리게 해 주는 서비스 워커 |
+| `sw.js` | 인터넷이 끊겨도 열리고 다시 열 때 빨리 뜨게 해 주는 서비스 워커 |
 | `fonts/pretendard/` | Pretendard 글꼴 (SIL Open Font License 1.1, `LICENSE.txt`) |
-| `tools/` | 아이콘과 링크 미리보기 그림(`og.png`)을 다시 찍는 원본과 스크립트 |
+| `tools/` | 묶기 스크립트(`build.mjs`), 아이콘과 링크 미리보기 그림(`og.png`)을 다시 찍는 원본과 스크립트 |
 
 ## 고쳐서 다시 올릴 때
 
-- `sw.js`의 `CACHE` 끝 숫자와 `index.html`·`sw.js`에 적힌 `?v=` 숫자를 함께 올려요. 그래야 전에 열어 본 컴퓨터도 새 파일을 받아요.
+브라우저는 `js/` 원본 35개 대신 묶은 파일 `js/app.bundle.js` 하나를 받아요. 그래서 원본을 고친 뒤에는 꼭 묶기 스크립트를 돌려야 화면에 반영돼요(Node 18 이상, 따로 설치할 것 없음).
+
+```bash
+node tools/build.mjs          # 원본을 묶고 ?v= 값과 sw.js의 VERSION을 맞춰요
+node tools/build.mjs --check  # 올리기 전 확인: 묶은 파일이 원본과 어긋나면 알려 주고 실패해요
+```
+
+- `js/`의 원본이나 `css/style.css`를 고쳤으면 `node tools/build.mjs`를 한 번 돌리고 바뀐 파일(`js/app.bundle.js`, `index.html`, `sw.js`)을 함께 올려요.
+- `?v=` 값은 파일 내용으로 만든 해시라서 손으로 숫자를 올리지 않아요. 내용이 바뀌면 주소가 바뀌고 `sw.js`의 `VERSION`도 바뀌어서 전에 열어 본 컴퓨터도 새 파일을 받아요.
+- 새 JS 파일을 만들면 `tools/build.mjs` 위쪽 `SOURCES` 목록에 들어갈 순서를 지켜 넣어요.
 - 아이콘이나 `og.png`를 바꾸면 `tools/make-assets.sh`로 다시 찍고 `index.html`의 `og:image` 주소 끝 `?v=` 숫자도 올려요.
 
 ## 글꼴
