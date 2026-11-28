@@ -7,7 +7,9 @@
  * 손으로 숫자를 올리지 않는다. VERSION이 바뀌면 브라우저가 새 서비스 워커를 깔고 옛 저장본을 지운다.
  *
  * 받는 방법
- * - 페이지(index.html): 인터넷 먼저. 2초 안에 답이 없거나 끊겨 있으면 저장해 둔 것을 쓰고, 늦게 온 답은 다음을 위해 저장한다.
+ * - 페이지(index.html): 인터넷 먼저. 2초 안에 답이 없거나, 끊겨 있거나, 서버가 오류(404·5xx)를 주면 저장해 둔 것을 쓴다.
+ *   쓰는 중에 받은 페이지는 저장하지 않는다. 저장본 index.html은 설치 때만 바뀌어서 늘 같은 판의 묶음 파일과 짝이 맞는다
+ *   (VERSION이 index.html 내용까지 해시하므로 index.html이 바뀌면 이 파일도 바뀌어 다시 설치된다).
  * - ?v=가 붙은 파일: 주소에 내용 해시가 들어 있어 내용이 바뀌면 주소도 바뀐다. 저장해 둔 것을 바로 쓴다.
  * - 글꼴 조각(.woff2): 바뀌지 않으므로 한 번 받은 것을 계속 쓴다.
  * - 그 밖의 파일(아이콘, manifest): 저장해 둔 것을 바로 쓰고 뒤에서 새로 받아 둔다.
@@ -48,7 +50,14 @@ self.addEventListener('install', (e) => {
         // 페이지와 아이콘은 서버에 바뀌었는지만 묻는다(안 바뀌었으면 몸통을 다시 받지 않음).
         return fetch(new Request(u, { cache: 'no-cache' })).then((res) => {
           if (!res.ok) throw new Error(u + ' ' + res.status);
-          return c.put(u, res);
+          if (u !== './index.html') return c.put(u, res);
+          // 배포 직후 CDN이 옛 index.html을 줄 수 있다. 이 판의 ?v= 파일을 가리키는지 확인하고,
+          // 아니면 설치를 실패시킨다(옛 서비스 워커와 옛 저장본이 그대로 남고, 브라우저가 다음에 다시 설치한다).
+          return res.clone().text().then((html) => {
+            const missing = ASSETS.filter((a) => a.includes('?v=')).map((a) => a.slice(2)).filter((a) => !html.includes(a));
+            if (missing.length) throw new Error('index.html이 이 판과 맞지 않음: ' + missing.join(', '));
+            return c.put(u, res);
+          });
         });
       })))
       .then(() => self.skipWaiting())
@@ -71,7 +80,8 @@ function put(cacheName, req, res) {
   return res;
 }
 
-// 페이지: 인터넷이 되면 새 파일, 2초 안에 답이 없거나 끊겨 있으면 저장해 둔 파일
+// 페이지: 인터넷이 되면 새 파일, 2초 안에 답이 없거나 끊겼거나 서버 오류면 저장해 둔 파일.
+// 받은 페이지는 저장하지 않는다(저장본 index.html과 묶음 파일의 판이 어긋나지 않게).
 function isPage(url) {
   return url.pathname.endsWith('/') || url.pathname.endsWith('/index.html');
 }
@@ -82,13 +92,13 @@ function pageFirst(e) {
     let done = false;
     const finish = (res) => { if (!done && res) { done = true; resolve(res); } };
     const cached = () => (page ? caches.match('./index.html') : caches.match(req, { ignoreSearch: true }));
-    const net = fetch(req.url, { cache: 'no-cache', credentials: 'same-origin' })
-      .then((res) => (page ? put(CACHE, './index.html', res) : res));
-    // 늦게 온 새 페이지도 다음에 쓰게 끝까지 받아 둔다
-    e.waitUntil(net.catch(() => {}));
     const timer = setTimeout(() => cached().then(finish), PAGE_TIMEOUT);
-    net
-      .then((res) => { clearTimeout(timer); finish(res); })
+    fetch(req.url, { cache: 'no-cache', credentials: 'same-origin' })
+      .then((res) => {
+        clearTimeout(timer);
+        if (res.ok) { finish(res); return; }
+        cached().then((r) => finish(r || res));
+      })
       .catch(() => {
         clearTimeout(timer);
         cached().then((r) => finish(r || Response.error()));
