@@ -13,12 +13,14 @@
     const kids = () => store.students();
     const items = () => store.state[cfg.key];
     const doneCount = (it, list) => list.filter((k) => it.done[k.id]).length;
+    const canArchive = cfg.key === 'homework' || cfg.key === 'forms';
 
-    function sorted(list) {
-      const total = kids().length;
+    function sorted(students) {
+      const total = students.length;
       return items().slice().sort((a, b) => {
-        const fa = total && doneCount(a, kids()) >= total;
-        const fb = total && doneCount(b, kids()) >= total;
+        if (!!a.archived !== !!b.archived) return a.archived ? 1 : -1;
+        const fa = total && doneCount(a, students) >= total;
+        const fb = total && doneCount(b, students) >= total;
         if (fa !== fb) return fa ? 1 : -1;
         return (a.due || '9999').localeCompare(b.due || '9999') || b.createdAt - a.createdAt;
       });
@@ -61,8 +63,8 @@
     }
 
     function render(root, ctx) {
-      const list = sorted(items());
       const students = kids();
+      const list = sorted(students);
       const add = CD.ui.btn(cfg.addLabel, () => editForm(null), 'primary');
 
       if (!students.length) {
@@ -80,7 +82,7 @@
       const rowFor = (it) => {
         const n = doneCount(it, students);
         const full = n >= students.length;
-        const meta = [it.due ? cfg.dueLabel + ' ' + D.shortDate(it.due) + ' · ' + D.dday(it.due) : '마감 없음'].join('');
+        const meta = (it.archived ? '보관 · ' : '') + (it.due ? cfg.dueLabel + ' ' + D.shortDate(it.due) + ' · ' + D.dday(it.due) : '마감 없음');
         return h('li', null, h('button', { type: 'button', aria: { current: String(it === sel) }, on: { click: () => CD.go(cfg.id + '/' + it.id) } },
           h('span', { class: 't', text: it.title }),
           full ? h('span', { class: 'count' }, CD.ui.doneStamp('다 함')) : h('span', { class: 'count num' }, h('b', { text: String(n) }), h('small', { text: '/' + students.length })),
@@ -121,11 +123,17 @@
         CD.ui.toast('모두 도장을 찍었어요.', { action: '되돌리기', fn: () => { sel.done = before; store.save(); CD.refresh(); } });
       }, 'quiet sm');
       const editBtn = CD.ui.btn('고치기', () => editForm(sel), 'quiet sm');
+      const archiveBtn = canArchive ? CD.ui.btn(sel.archived ? '다시 열기' : '마감하기(보관)', () => {
+        sel.archived = !sel.archived;
+        store.save();
+        CD.go(cfg.id + '/' + sel.id);
+        CD.ui.toast(sel.archived ? '마감했어요. 찍어 둔 도장은 남아요.' : '다시 열었어요. 오늘 확인할 것에 다시 넣어요.');
+      }, 'quiet sm teacher-only') : null;
       const head = h('div', { class: 'board-head' },
         h('h2', { text: sel.title }),
         countEl,
         sel.due ? h('span', { class: 'muted', text: cfg.dueLabel + ' ' + D.longDate(sel.due) + ' · ' + D.dday(sel.due) }) : null,
-        h('div', { class: 'row-btns' }, allBtn, editBtn));
+        h('div', { class: 'row-btns' }, allBtn, editBtn, archiveBtn));
       update();
 
       root.append(CD.ui.page(cfg.title, [add],
@@ -139,9 +147,10 @@
       group: 'check',
       order: cfg.order,
       badge(s) {
-        const total = store.students().length;
+        const students = kids();
+        const total = students.length;
         if (!total) return '';
-        const open = s[cfg.key].filter((it) => doneCount(it, store.students()) < total).length;
+        const open = s[cfg.key].filter((it) => !it.archived && doneCount(it, students) < total).length;
         return open || '';
       },
       render,
