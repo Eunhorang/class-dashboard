@@ -605,6 +605,9 @@
       els.hint = h('p', { class: 'updown-hint' });
       els.tries = h('p', { class: 'big-sub' });
       els.againBtn = ui.btn('다시 하기', again, 'primary big', { data: { fk: 'again' } });
+      els.againBtn.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' && (e.repeat || earlyEnter())) e.preventDefault();
+      });
       els.againBar = h('div', { class: 'play-bar', hidden: true }, els.againBtn);
       els.log = h('div', { class: 'guess-log' });
       root.replaceChildren(ui.page('업다운 숫자 맞히기', [
@@ -701,11 +704,9 @@
       CD.sound.tick();
       ui.announce(g + '보다 ' + (secret > g ? '더 커요.' : '더 작아요.') + ' 지금 범위는 ' + lo + '부터 ' + hi + '까지예요.');
     }
-    function again() {
-      // 맞힌 바로 뒤에 Enter를 한 번 더 쳐서 넘어가 버리지 않게 잠깐 기다린다
-      if (!done || performance.now() - doneAt < 700) return;
-      newGame(true);
-    }
+    // 맞힌 바로 뒤에 Enter를 한 번 더 쳐서 넘어가 버리지 않게 잠깐 기다린다
+    function earlyEnter() { return performance.now() - doneAt < 700; }
+    function again() { if (done) newGame(true); }
     async function restart() {
       if (guesses.length && !done) {
         const ok = await ui.confirm({ title: '새로 시작', body: '지금 게임을 그만두고 새 숫자로 시작할까요?', ok: '새로 시작' });
@@ -745,7 +746,12 @@
       const k = e.key;
       if (/^[0-9]$/.test(k)) { e.preventDefault(); if (!e.repeat) press(k); }
       else if (k === 'Backspace') { e.preventDefault(); back(); }
-      else if (k === 'Enter') { e.preventDefault(); if (!e.repeat) { if (done) again(); else submit(); } }
+      else if (k === 'Enter') {
+        e.preventDefault();
+        if (e.repeat) return;
+        if (!done) submit();
+        else if (!earlyEnter()) again();
+      }
     });
 
     paint();
@@ -754,7 +760,7 @@
   /* ---------- 10초 멈추기 ---------- */
   const TEN_TARGETS = [5, 10, 15, 20];
   const TEN_SHOW_MS = 3000; // 처음 3초만 숫자를 보여 준다
-  const TEN_OVER_S = 5;     // 목표보다 5초 넘게 지나면 숫자를 빨갛게 다시 보여 준다
+  const TEN_OVER_S = 5;     // 목표보다 5초 넘게 지나면 숫자에 밑줄을 그어 다시 보여 준다
   const tenLog = [];        // 이번에 연 동안의 기록 { target, name, cs, diff, at }. 저장하지 않는다.
   const tenMem = { who: '' }; // 고른 학생 id
 

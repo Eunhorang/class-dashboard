@@ -13,6 +13,7 @@
   const run = { mode: 'down', total: 300, startAt: 0, elapsed: 0, running: false, ended: false };
   let tickId = 0;
   let view = null;
+  let chimeIds = [];
 
   const now = () => performance.now();
   function elapsedMs() { return run.elapsed + (run.running ? now() - run.startAt : 0); }
@@ -29,14 +30,18 @@
     return s;
   }
 
+  function clearChimes() {
+    chimeIds.forEach(clearTimeout);
+    chimeIds = [];
+  }
+
   function loop() {
     if (run.mode === 'down' && run.running && remainingMs() <= 0 && !run.ended) {
       run.ended = true;
       run.elapsed = run.total * 1000;
       run.running = false;
       CD.sound.chime();
-      setTimeout(() => CD.sound.chime(), 700);
-      setTimeout(() => CD.sound.chime(), 1400);
+      chimeIds = [700, 1400].map((delay) => setTimeout(() => CD.sound.chime(), delay));
       CD.ui.toast('시간이 다 됐어요.');
       CD.ui.announce('시간이 다 됐어요.');
     }
@@ -52,6 +57,7 @@
     view.digits.classList.toggle('is-over', run.mode === 'down' && run.ended);
     view.start.textContent = run.running ? '멈춤' : (elapsedMs() > 0 && !run.ended ? '이어서' : '시작');
     if (view.bar) view.bar.style.width = run.mode === 'down' ? (Math.max(0, Math.min(1, remainingMs() / (run.total * 1000))) * 100).toFixed(1) + '%' : '0%';
+    view.controls.forEach((el) => { if (el.disabled !== run.running) el.disabled = run.running; });
   }
 
   function toggle() {
@@ -62,6 +68,9 @@
     paint();
   }
   function reset() {
+    clearChimes();
+    clearInterval(tickId);
+    tickId = 0;
     run.running = false;
     run.elapsed = 0;
     run.ended = false;
@@ -92,10 +101,11 @@
   }
 
   function onKey(e) {
+    if (e.repeat || e.altKey || e.ctrlKey || e.metaKey || e.isComposing) return;
     if (document.querySelector('dialog[open]')) return;
     if (e.target.closest && e.target.closest('input, textarea, select')) return;
     if (e.key === ' ' && !(e.target.closest && e.target.closest('button'))) { e.preventDefault(); toggle(); }
-    if (e.key === 'r' || e.key === 'R') reset();
+    if (!run.running && (e.key === 'r' || e.key === 'R')) reset();
   }
 
   function render(root) {
@@ -107,19 +117,21 @@
     const presets = run.mode === 'down' ? h('div', { class: 'row-btns' },
       PRESETS.map((sec) => CD.ui.btn(sec / 60 + '분', () => { setTotal(sec); CD.refresh(); }, run.total === sec ? 'primary' : 'quiet', { aria: { pressed: String(run.total === sec) } })),
       CD.ui.btn('직접 정하기', customForm, 'quiet')) : null;
+    const settings = h('div', { class: 'tool-row' }, mode, presets);
     view = {
       digits: h('p', { class: 'timer-digits', aria: { live: 'off' } }),
       start: CD.ui.btn('시작', toggle, 'primary big'),
       bar: run.mode === 'down' ? h('i', { style: { display: 'block', height: '100%', width: '100%', background: 'var(--ink)', 'border-radius': '6px', transition: 'width .1s linear' } }) : null,
+      controls: settings.querySelectorAll('input, button'),
     };
     const barWrap = view.bar ? h('div', { style: { height: '10px', background: '#eef0f2', 'border-radius': '6px', overflow: 'hidden', margin: '0.5rem auto 0', 'max-width': '46rem' } }, view.bar) : null;
-    root.append(CD.ui.page('타이머', [CD.ui.btn(document.body.classList.contains('big') ? '작게 보기' : '크게 보기', () => CD.setBig(!document.body.classList.contains('big')), 'quiet')],
-      h('div', { class: 'tool-row' }, mode, presets),
+    root.append(CD.ui.page('타이머', [CD.ui.btn('크게 보기', () => CD.setBig(true), 'quiet teacher-only')],
+      settings,
       h('div', { class: 'stage-card' },
         view.digits,
         barWrap,
         h('div', { class: 'play-bar' }, view.start, CD.ui.btn('처음으로', reset, 'big')),
-        h('p', { class: 'help small', style: { 'text-align': 'center', margin: '0.5rem auto 0' }, text: '스페이스바로 시작하고 멈춰요. R을 누르면 처음으로 돌아가요.' }))));
+        h('p', { class: 'help small teacher-only', style: { 'text-align': 'center', margin: '0.5rem auto 0' }, text: '스페이스바로 시작하고 멈춰요. 멈춘 상태에서 R을 누르면 처음으로 돌아가요.' }))));
     document.addEventListener('keydown', onKey);
     paint();
     if (run.running) startLoop();
@@ -131,6 +143,10 @@
     group: 'play',
     order: 320,
     render,
-    leave() { document.removeEventListener('keydown', onKey); view = null; },
+    leave(changed) {
+      if (changed) clearChimes();
+      document.removeEventListener('keydown', onKey);
+      view = null;
+    },
   });
 })(window.CD = window.CD || {});

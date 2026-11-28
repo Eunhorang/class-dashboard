@@ -394,14 +394,15 @@
       els.draw = ui.btn('숫자 뽑기', draw, 'primary big', { data: { fk: 'draw' } });
       els.undo = ui.btn('되돌리기', undo, 'quiet teacher-only', { data: { fk: 'undo' } });
       els.board = h('div', { class: 'bingo-board num', role: 'list', aria: { label: '부른 숫자 판' } });
+      els.tools = h('div', { class: 'tool-row' },
+        kit.chooser({ name: 'bingo-max', label: '숫자 범위', seg: true, value: cfg.max, options: BINGO_MAX.map((m) => ({ value: m, label: '1~' + m })), onPick: pickMax }),
+        h('p', { class: 'help small teacher-only', text: '학생들은 종이에 5×5 칸을 그리고 범위 안의 숫자 25개를 마음대로 적어요. 부른 숫자를 지워 가다가 가로·세로·대각선 한 줄이 모두 지워지면 ‘빙고!’를 외쳐요. 스페이스 바로도 뽑아요.' }));
       root.replaceChildren(ui.page('빙고 숫자 부르기', [
         kit.backBtn(),
         els.undo,
         ui.btn('새 판', fresh, 'quiet teacher-only', { data: { fk: 'fresh' } }),
       ],
-      h('div', { class: 'tool-row' },
-        kit.chooser({ name: 'bingo-max', label: '숫자 범위', seg: true, value: cfg.max, options: BINGO_MAX.map((m) => ({ value: m, label: '1~' + m })), onPick: pickMax }),
-        h('p', { class: 'help small teacher-only', text: '학생들은 종이에 5×5 칸을 그리고 범위 안의 숫자 25개를 마음대로 적어요. 부른 숫자를 지워 가다가 가로·세로·대각선 한 줄이 모두 지워지면 ‘빙고!’를 외쳐요. 스페이스 바로도 뽑아요.' })),
+      els.tools,
       h('div', { class: 'stage-card bingo-stage' },
         h('div', { class: 'bingo-main' }, els.count, els.now, els.recent, h('div', { class: 'play-bar' }, els.draw)),
         els.board)));
@@ -413,6 +414,10 @@
       cfg.max = m;
       store.save();
       drawAll();
+    }
+
+    function lockTools(on) {
+      els.tools.querySelectorAll('input').forEach((el) => { el.disabled = on; });
     }
 
     function drawAll() {
@@ -444,6 +449,7 @@
       if (!left.length) return;
       const pick = left[CD.rand.int(left.length)];
       rolling = true;
+      lockTools(true);
       els.draw.disabled = true;
       els.now.classList.remove('muted');
       const steps = Math.min(10, left.length > 1 ? 10 : 0);
@@ -457,6 +463,7 @@
       timers.push(setTimeout(() => {
         if (!life.on) return;
         rolling = false;
+        lockTools(false);
         timers = [];
         list.push(pick);
         drawAll();
@@ -530,21 +537,27 @@
       els.reveal = ui.btn('정답 보기', reveal, 'primary big', { data: { fk: 'reveal' } });
       els.again = ui.btn('다시 하기', start, 'primary big', { data: { fk: 'again' } });
       els.bar = h('div', { class: 'play-bar' }, els.start, els.reveal, els.again);
-      root.replaceChildren(ui.page('사라진 낱말 찾기', [kit.backBtn()],
-        h('div', { class: 'tool-row' },
-          kit.chooser({ name: 'mem-set', label: '낱말 묶음', seg: false, value: set.key, options: setOptions(sets), onPick: (k) => { const s = sets.find((x) => x.key === k); if (s && canSet()) { set = s; runMemory.key = k; idle(); } } }),
-          kit.chooser({ name: 'mem-n', label: '낱말 수', seg: true, value: cfg.n, options: MEM_N.map((n) => ({ value: n, label: n + '개' })), onPick: (n) => { if (canSet()) { cfg.n = n; store.save(); idle(); } } }),
-          kit.chooser({ name: 'mem-sec', label: '외울 시간', seg: true, value: cfg.sec, options: MEM_SEC.map((s) => ({ value: s, label: s + '초' })), onPick: (s) => { if (canSet()) { cfg.sec = s; store.save(); idle(); } } }),
-          kit.chooser({ name: 'mem-mix', label: '자리', seg: true, value: cfg.mix ? 'mix' : 'keep', options: [{ value: 'keep', label: '자리 그대로' }, { value: 'mix', label: '자리 섞기' }], onPick: (v) => { if (canSet()) { cfg.mix = v === 'mix'; store.save(); } } }),
-          h('p', { class: 'help small teacher-only', text: '낱말을 정한 시간 동안 외우고, 다시 나타났을 때 무엇이 사라졌는지 맞혀요. ‘자리 섞기’를 고르면 더 어려워요. 스페이스 바로도 넘어가요.' })),
+      els.tools = h('div', { class: 'tool-row' },
+        kit.chooser({ name: 'mem-set', label: '낱말 묶음', seg: false, value: set.key, options: setOptions(sets), onPick: (k) => { const s = sets.find((x) => x.key === k); if (s && canSet()) { set = s; runMemory.key = k; idle(); } } }),
+        kit.chooser({ name: 'mem-n', label: '낱말 수', seg: true, value: cfg.n, options: MEM_N.map((n) => ({ value: n, label: n + '개' })), onPick: (n) => { if (canSet()) { cfg.n = n; store.save(); idle(); } } }),
+        kit.chooser({ name: 'mem-sec', label: '외울 시간', seg: true, value: cfg.sec, options: MEM_SEC.map((s) => ({ value: s, label: s + '초' })), onPick: (s) => { if (canSet()) { cfg.sec = s; store.save(); idle(); } } }),
+        kit.chooser({ name: 'mem-mix', label: '자리', seg: true, value: cfg.mix ? 'mix' : 'keep', options: [{ value: 'keep', label: '자리 그대로' }, { value: 'mix', label: '자리 섞기' }], onPick: (v) => { if (canSet()) { cfg.mix = v === 'mix'; store.save(); } } }),
+        h('p', { class: 'help small teacher-only', text: '낱말을 정한 시간 동안 외우고, 다시 나타났을 때 무엇이 사라졌는지 맞혀요. ‘자리 섞기’를 고르면 더 어려워요. 스페이스 바로도 넘어가요.' }));
+      root.replaceChildren(ui.page('사라진 낱말 찾기', [kit.backBtn()], els.tools,
         h('div', { class: 'stage-card' }, els.lead, els.big, els.grid, els.bar)));
       idle();
     }
     const canSet = () => phase === 'idle' || phase === 'answer';
     function show(which) { ['start', 'reveal', 'again'].forEach((k) => { els[k].hidden = !which.includes(k); }); }
 
+    function lockTools() {
+      const locked = !canSet();
+      els.tools.querySelectorAll('input, select').forEach((el) => { el.disabled = locked; });
+    }
+
     function idle() {
       phase = 'idle';
+      lockTools();
       const n = Math.min(cfg.n, set.words.length);
       els.lead.textContent = '낱말 ' + n + '개를 ' + cfg.sec + '초 동안 외워요';
       els.big.textContent = '';
@@ -572,6 +585,7 @@
       shown = CD.rand.shuffle(set.words).slice(0, n);
       gone = shown[CD.rand.int(n)];
       phase = 'look';
+      lockTools();
       show([]);
       drawGrid(shown);
       endAt = performance.now() + cfg.sec * 1000;
@@ -619,6 +633,7 @@
     function reveal() {
       if (phase !== 'ask') return;
       phase = 'answer';
+      lockTools();
       drawGrid(grid, { answer: true });
       els.lead.textContent = '사라진 낱말은 ‘' + gone + '’';
       show(['again']);
