@@ -17,6 +17,7 @@
   let count = 4;
   let ro = null;
   let wheel = null;
+  let chimeId = 0;
   let skipAbsent = true;       // 오늘 결석한 학생은 빼고 뽑기 (자리 뽑기처럼 모두 넣을 때는 끈다)
 
   function tabs(mode) {
@@ -46,10 +47,9 @@
     const result = h('div', { class: 'pick-result', aria: { live: 'polite' } });
     const status = h('p', { class: 'help', style: { 'text-align': 'center' } });
     const side = h('div');
-    let lastPick = null;
     let spinning = false;
 
-    wheel = CD.createWheel({
+    const currentWheel = CD.createWheel({
       wrap, canvas, needle,
       reducedMotion: () => matchMedia('(prefers-reduced-motion: reduce)').matches,
       onTick: () => CD.sound.tick(),
@@ -57,6 +57,7 @@
       onTap: () => spin(),
       onFling: (v) => spin(v),
     });
+    wheel = currentWheel;
 
     function paintSide() {
       const picks = store.state.pick.picks.slice(-12).reverse();
@@ -68,12 +69,12 @@
             h('span', { class: 'count muted num', text: String(store.state.pick.picks.length - i) + '번째' })))))
           : CD.ui.empty('아직 뽑지 않았어요'),
         out.size ? h('div', { class: 'row-btns', style: { 'margin-top': '1rem' } },
-          CD.ui.btn('뺀 ' + out.size + '명 다시 넣기', () => { out.clear(); lastPick = null; result.replaceChildren(); refresh(); }, 'quiet')) : null].filter(Boolean));
+          CD.ui.btn('뺀 ' + out.size + '명 다시 넣기', () => { out.clear(); result.replaceChildren(); refresh(); }, 'quiet')) : null].filter(Boolean));
     }
 
     function refresh() {
       const names = pool().map((k) => k.name);
-      wheel.setLabels(names);
+      currentWheel.setLabels(names);
       hub.disabled = !names.length || spinning;
       status.textContent = names.length ? kids.length + '명 가운데 ' + names.length + '명이 돌림판에 있어요' : '모두 뽑혔어요. 뺀 사람을 다시 넣어 주세요.';
       paintSide();
@@ -81,42 +82,47 @@
 
     async function spin(velocity) {
       const p = pool();
-      if (spinning || !p.length) return;
+      if (wheel !== currentWheel || spinning || !p.length) return;
       CD.sound.unlock();
       spinning = true;
       hub.disabled = true;
       result.replaceChildren();
       const index = CD.rand.int(p.length);
-      await wheel.spin({ index, seconds: SPIN, velocity });
+      const finished = await currentWheel.spin({ index, seconds: SPIN, velocity });
+      if (wheel !== currentWheel) return;
       spinning = false;
       hub.disabled = false;
-      wheel.highlight(index);
+      if (!finished) return;
+      currentWheel.highlight(index);
       CD.sound.stamp();
       const k = p[index];
-      lastPick = k;
       store.state.pick.picks.push({ name: k.name, at: Date.now() });
       store.save();
-      setTimeout(() => CD.sound.chime(), 350);
+      chimeId = setTimeout(() => CD.sound.chime(), 350);
       result.replaceChildren(h('span', { text: k.name }), CD.ui.doneStamp(store.state.pick.picks.length + '번째'));
       result.append(h('span', { class: 'row-btns', style: { 'font-size': '1rem', 'margin-left': '1rem' } },
-        CD.ui.btn('돌림판에서 빼기', () => { out.add(k.id); wheel.clearHighlight(); refresh(); result.replaceChildren(); }, 'primary'),
-        CD.ui.btn('그대로 두기', () => { wheel.clearHighlight(); result.replaceChildren(); }, 'quiet')));
+        CD.ui.btn('돌림판에서 빼기', () => { out.add(k.id); currentWheel.clearHighlight(); refresh(); result.replaceChildren(); }, 'primary'),
+        CD.ui.btn('그대로 두기', () => { currentWheel.clearHighlight(); result.replaceChildren(); }, 'quiet')));
       CD.ui.announce(k.name + ', 뽑혔어요.');
       paintSide();
     }
     hub.addEventListener('click', () => spin());
 
     const layout = () => {
+      if (wheel !== currentWheel) return;
       const r = box.getBoundingClientRect();
       if (r.width < 10) return;
       const d = Math.floor(Math.min(r.width - Math.max(16, r.width * 0.035) * 2, r.height - 4));
-      wheel.resize(Math.max(200, d));
+      currentWheel.resize(Math.max(200, d));
     };
     ro = new ResizeObserver(layout);
     ro.observe(box);
     body.append(h('div', { class: 'wheel-area' }, h('div', null, box, result, status), side));
     refresh();
-    if (document.fonts && document.fonts.load) document.fonts.load('650 24px "Pretendard Variable"', kids.map((k) => k.name).join('') + '뽑힘').then(() => wheel.draw()).catch(() => {});
+    if (document.fonts && document.fonts.load) {
+      document.fonts.load('650 24px "Pretendard Variable"', kids.map((k) => k.name).join('') + '뽑힘')
+        .then(() => { if (wheel === currentWheel) currentWheel.draw(); }).catch(() => {});
+    }
   }
 
   /* ---------- 순서 정하기 ---------- */
@@ -184,12 +190,12 @@
     const absent = CD.absentIds ? CD.absentIds() : new Set();
     const away = all.filter((k) => absent.has(k.id));
     const kids = skipAbsent ? all.filter((k) => !absent.has(k.id)) : all;
-    const big = document.body.classList.contains('big');
     const awaySwitch = away.length ? h('label', { class: 'switch' },
       h('input', { type: 'checkbox', checked: skipAbsent, on: { change: (e) => { skipAbsent = e.target.checked; CD.refresh(); } } }),
       h('span', { class: 'track' }),
-      h('span', { text: '결석한 ' + (away.length <= 3 ? away.map((k) => k.name).join(', ') : away.length + '명') + ' 빼기' })) : null;
-    const page = CD.ui.page('뽑기', [CD.ui.btn(big ? '작게 보기' : '크게 보기', () => CD.setBig(!big), 'quiet')], h('div', { class: 'tool-row' }, tabs(mode), awaySwitch));
+      away.length <= 3 ? h('span', { class: 'teacher-only', text: '결석한 ' + away.map((k) => k.name).join(', ') + ' 빼기' }) : null,
+      h('span', { class: away.length <= 3 ? 'big-only' : '', text: '결석 ' + away.length + '명 빼기' })) : null;
+    const page = CD.ui.page('뽑기', [CD.ui.btn('크게 보기', () => CD.setBig(true), 'quiet teacher-only')], h('div', { class: 'tool-row' }, tabs(mode), awaySwitch));
     root.append(page);
     if (!all.length) {
       page.append(CD.ui.empty('학생 명단이 비어 있어요', '명단을 넣으면 돌림판과 모둠 나누기에 바로 쓰여요.', CD.ui.btn('학생 명단 넣기', () => CD.go('students'), 'primary')));
@@ -212,7 +218,10 @@
     group: 'play',
     order: 310,
     render,
-    leave() { if (ro) { ro.disconnect(); ro = null; } wheel = null; },
-    resize() { if (ro) { /* ResizeObserver가 다시 잰다 */ } },
+    leave() {
+      if (ro) { ro.disconnect(); ro = null; }
+      if (wheel) { wheel.destroy(); wheel = null; }
+      clearTimeout(chimeId);
+    },
   });
 })(window.CD = window.CD || {});

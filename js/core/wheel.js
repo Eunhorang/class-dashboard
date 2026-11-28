@@ -12,7 +12,7 @@
   const FILL_A = '#FFFFFF';
   const FILL_B = '#F0F2F4';
   const FILL_C = '#F7F8F9';
-  const DIM_TEXT = '#A9B0B8';
+  const DIM_TEXT = '#687079'; // CSS의 --dim과 같은 색
   const STAMP = '#D2392C';
   const FONT = '"Pretendard Variable", Pretendard, -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", system-ui, sans-serif';
 
@@ -24,6 +24,8 @@
     const needle = opts.needle;
     const ctx = canvas.getContext('2d');
     const reduced = () => opts.reducedMotion && opts.reducedMotion();
+    const pointers = new AbortController();
+    const pointerOptions = { signal: pointers.signal };
 
     let labels = [];
     let size = 0;
@@ -35,11 +37,14 @@
     let lastKickAt = -1e9;
     let kickDir = 1;
     let raf = 0;
+    let needleRaf = 0;
+    let finishAnimation = null;
+    let destroyed = false;
     let drag = null;
 
     /* ---------- 그리기 ---------- */
     function draw() {
-      if (!size) return;
+      if (destroyed || !size) return;
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       const px = Math.round(size * dpr);
       if (canvas.width !== px) { canvas.width = px; canvas.height = px; }
@@ -221,7 +226,7 @@
       return new Promise((resolve) => {
         const start = performance.now();
         const total = to - from;
-        cancelAnimationFrame(raf);
+        finishAnimation = resolve;
         function frame(now) {
           const x = Math.min(1, (now - start) / duration);
           const e = 1 - Math.pow(1 - x, power);
@@ -231,8 +236,9 @@
           if (x < 1) {
             raf = requestAnimationFrame(frame);
           } else {
-            settleNeedle(dir);
-            resolve();
+            raf = 0;
+            finishAnimation = null;
+            resolve(true);
           }
         }
         raf = requestAnimationFrame(frame);
@@ -241,13 +247,18 @@
 
     function settleNeedle(dir) {
       if (!needle) return;
+      cancelAnimationFrame(needleRaf);
       const startAt = performance.now();
       function loop(now) {
         watchTicks(now, dir);
-        if (now - startAt < 320) requestAnimationFrame(loop);
-        else needle.style.setProperty('--tilt', '0deg');
+        if (now - startAt < 320) {
+          needleRaf = requestAnimationFrame(loop);
+        } else {
+          needleRaf = 0;
+          needle.style.setProperty('--tilt', '0deg');
+        }
       }
-      requestAnimationFrame(loop);
+      needleRaf = requestAnimationFrame(loop);
     }
 
     // index 칸이 바늘 앞에 오도록 하는 마지막 각도
@@ -265,17 +276,20 @@
     /**
      * 정해 둔 칸(index)에서 멈추도록 돌린다.
      * seconds: 버튼으로 돌릴 때 걸리는 시간 / velocity: 손으로 휙 돌렸을 때의 각속도(도/초)
+     * 끝까지 돌았으면 true, 중간에 돌림판을 닫았으면 false를 돌려준다.
      */
     async function spin(o) {
-      if (spinning || !labels.length) return;
+      if (destroyed || spinning || !labels.length) return false;
       spinning = true;
+      cancelAnimationFrame(needleRaf);
       highlight = -1;
       draw();
       const dir = o.velocity ? Math.sign(o.velocity) || 1 : 1;
       try {
+        let finished;
         if (reduced()) {
           const to = targetFor(o.index, angle, dir, 1);
-          await animate(angle, to, 900, 3, dir);
+          finished = await animate(angle, to, 900, 3, dir);
         } else if (o.velocity) {
           const v = Math.min(Math.abs(o.velocity), 2600);
           const T = Math.min(8, Math.max(2.6, 1.8 + v / 520));
@@ -285,19 +299,36 @@
           let p = (v * T) / Math.abs(to - angle);
           if (p < 1.8) { turns = Math.max(1, turns - 1); to = targetFor(o.index, angle, dir, turns); p = (v * T) / Math.abs(to - angle); }
           p = Math.min(4.5, Math.max(1.8, p));
-          await animate(angle, to, T * 1000, p, dir);
+          finished = await animate(angle, to, T * 1000, p, dir);
         } else {
           const seconds = o.seconds || 5;
           const turns = Math.max(2, Math.round(seconds * 1.15));
           // 살짝 뒤로 젖혔다가 출발
           const back = angle - 7;
-          await animate(angle, back, 170, 2, -1);
+          if (!await animate(angle, back, 170, 2, -1) || destroyed) return false;
           const to = targetFor(o.index, angle, 1, turns);
-          await animate(angle, to, seconds * 1000, 3.2, 1);
+          finished = await animate(angle, to, seconds * 1000, 3.2, 1);
         }
+        if (!finished || destroyed) return false;
+        settleNeedle(dir);
+        return true;
       } finally {
         spinning = false;
       }
+    }
+
+    function destroy() {
+      destroyed = true;
+      pointers.abort();
+      cancelAnimationFrame(raf);
+      cancelAnimationFrame(needleRaf);
+      if (finishAnimation) {
+        finishAnimation(false);
+        finishAnimation = null;
+      }
+      if (drag && wrap.hasPointerCapture(drag.id)) wrap.releasePointerCapture(drag.id);
+      drag = null;
+      wrap.classList.remove('is-dragging');
     }
 
     /* ---------- 손으로 돌리기 ---------- */
@@ -312,12 +343,13 @@
       const cx = r.left + r.width / 2;
       const cy = r.top + r.height / 2;
       if (Math.hypot(e.clientX - cx, e.clientY - cy) > r.width / 2 + 6) return;
+      cancelAnimationFrame(needleRaf);
       drag = { id: e.pointerId, cx, cy, sx: e.clientX, sy: e.clientY, t0: performance.now(), moved: 0, samples: [] };
       drag.last = pointerAngle(e);
       drag.samples.push({ t: drag.t0, a: angle });
       if (opts.onGrab) opts.onGrab();
       try { wrap.setPointerCapture(e.pointerId); } catch (err) { /* 없음 */ }
-    });
+    }, pointerOptions);
 
     wrap.addEventListener('pointermove', (e) => {
       if (!drag || e.pointerId !== drag.id) return;
@@ -336,7 +368,7 @@
       drag.samples.push({ t: now, a: angle });
       while (drag.samples.length > 2 && now - drag.samples[0].t > 110) drag.samples.shift();
       watchTicks(now, d >= 0 ? 1 : -1);
-    });
+    }, pointerOptions);
 
     function endDrag(e, cancelled) {
       if (!drag || e.pointerId !== drag.id) return;
@@ -362,8 +394,8 @@
       }
       settleNeedle(1);
     }
-    wrap.addEventListener('pointerup', (e) => endDrag(e, false));
-    wrap.addEventListener('pointercancel', (e) => endDrag(e, true));
+    wrap.addEventListener('pointerup', (e) => endDrag(e, false), pointerOptions);
+    wrap.addEventListener('pointercancel', (e) => endDrag(e, true), pointerOptions);
 
     /* ---------- 바깥에 보이는 기능 ---------- */
     return {
@@ -383,6 +415,7 @@
       },
       draw,
       spin,
+      destroy,
       highlight(i) { highlight = i; draw(); },
       clearHighlight() { if (highlight !== -1) { highlight = -1; draw(); } },
       get spinning() { return spinning; },
