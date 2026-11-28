@@ -57,7 +57,7 @@
     const counts = {};
     const lines = [];
     let taken = 0;
-    Object.keys(s.attendance.taken || {}).forEach((d) => { if (inRange(d, r)) taken++; });
+    Object.entries(s.attendance.taken || {}).forEach(([d, t]) => { if (t && inRange(d, r)) taken++; });
     Object.keys(s.attendance.log).filter((d) => inRange(d, r)).sort().forEach((d) => {
       const rec = s.attendance.log[d][k.id];
       if (!rec) return;
