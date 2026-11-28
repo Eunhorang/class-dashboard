@@ -11,6 +11,7 @@
   const store = CD.store;
 
   let audio = null;   // { ctx, stream, analyser, buf }
+  let starting = null;
   let raf = 0;
   let level = 0;      // 부드럽게 만든 소리 크기 0~100
   let light = 'green';
@@ -22,53 +23,71 @@
   let error = '';
 
   const LABEL = { green: '조용해요', yellow: '조금 커요', red: '너무 커요' };
+  const YELLOW = 45;
+  const RED = 70;
 
+  function threshold(base) {
+    return base - (store.state.quiet.sens - 5) * 5; // 1(둔하게) ~ 10(예민하게)
+  }
   function lightFor(v) {
-    const sens = store.state.quiet.sens; // 1(둔하게) ~ 10(예민하게)
-    const shift = (sens - 5) * 5;
-    if (v + shift >= 70) return 'red';
-    if (v + shift >= 45) return 'yellow';
+    if (v >= threshold(RED)) return 'red';
+    if (v >= threshold(YELLOW)) return 'yellow';
     return 'green';
   }
 
+  function stopTracks(stream) { stream.getTracks().forEach((t) => t.stop()); }
+
   async function start() {
-    if (audio) return;
+    if (audio || starting) return;
     error = '';
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { error = '이 브라우저에서는 마이크를 쓸 수 없어요.'; CD.refresh(); return; }
+    const request = Symbol();
+    starting = request;
+    CD.refresh();
+    let stream;
+    let ctx;
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+      stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+      if (starting !== request) { stopTracks(stream); return; }
       const Ctx = window.AudioContext || window.webkitAudioContext;
-      const ctx = new Ctx();
+      ctx = new Ctx();
       const src = ctx.createMediaStreamSource(stream);
       const analyser = ctx.createAnalyser();
       analyser.fftSize = 2048;
       src.connect(analyser);
       audio = { ctx, stream, analyser, buf: new Float32Array(analyser.fftSize) };
+      starting = null;
       level = 0;
+      light = want = 'green';
+      wantSince = 0;
       lastT = performance.now();
-      CD.refresh();
-      loop();
     } catch (e) {
+      if (stream) stopTracks(stream);
+      if (ctx) ctx.close().catch(() => {});
+      if (starting !== request) return;
+      starting = null;
       error = e && e.name === 'NotAllowedError' ? '마이크를 쓰도록 허락해 주세요. 주소창의 마이크 표시에서 허락할 수 있어요.'
         : e && e.name === 'NotFoundError' ? '마이크를 찾지 못했어요. 마이크가 연결돼 있는지 확인해 주세요.'
           : '마이크를 켜지 못했어요.';
-      CD.refresh();
     }
+    CD.refresh();
+    if (audio) loop();
   }
 
   function stop() {
+    starting = null;
     cancelAnimationFrame(raf);
     raf = 0;
     if (audio) {
-      audio.stream.getTracks().forEach((t) => t.stop());
+      stopTracks(audio.stream);
       audio.ctx.close().catch(() => {});
       audio = null;
     }
   }
 
   function loop() {
-    raf = requestAnimationFrame(loop);
     if (!audio) return;
+    raf = requestAnimationFrame(loop);
     audio.analyser.getFloatTimeDomainData(audio.buf);
     let sum = 0;
     for (let i = 0; i < audio.buf.length; i++) sum += audio.buf[i] * audio.buf[i];
@@ -81,7 +100,7 @@
     if (light === 'green') quietMs += now - lastT;
     lastT = now;
     if (next !== want) { want = next; wantSince = now; }
-    if (want !== light && (now - wantSince >= 600 || !light)) { light = want; paintLight(); }
+    if (want !== light && now - wantSince >= 600) { light = want; paintLight(); }
     if (els) {
       els.meter.style.setProperty('width', Math.round(level) + '%');
       const sec = Math.floor(quietMs / 1000);
@@ -97,30 +116,40 @@
 
   function render(root) {
     const s = store.state;
-    const big = document.body.classList.contains('big');
     const lamp = (c) => h('span', { class: 'lamp ' + c });
     const box = h('div', { class: 'signal', role: 'img', aria: { label: '조용히 신호등' } }, lamp('red'), lamp('yellow'), lamp('green'));
     const word = h('p', { class: 'signal-word', aria: { live: 'polite' } });
     const meter = h('span', { class: 'meter-fill' });
+    const yellow = h('i', { class: 'mark y' });
+    const red = h('i', { class: 'mark r' });
+    const paintMarks = () => { yellow.style.left = threshold(YELLOW) + '%'; red.style.left = threshold(RED) + '%'; };
     const timer = h('b', { class: 'num', text: '0분 00초' });
     els = { box, word, meter, timer };
-    const sens = h('input', { type: 'range', min: 1, max: 10, step: 1, value: s.quiet.sens, aria: { label: '민감도' }, on: { input: (e) => { s.quiet.sens = Number(e.target.value); store.save(); light = ''; } } });
+    const sens = h('input', { type: 'range', min: 1, max: 10, step: 1, value: s.quiet.sens, aria: { label: '민감도' }, on: { input: (e) => {
+      s.quiet.sens = Number(e.target.value);
+      store.save();
+      paintMarks();
+      light = want = lightFor(level);
+      wantSince = performance.now();
+      paintLight();
+    } } });
     root.append(CD.ui.page('조용히 신호등', [
-      audio ? CD.ui.btn('멈추기', () => { stop(); CD.refresh(); }) : CD.ui.btn('시작', start, 'primary'),
+      audio ? CD.ui.btn('멈추기', () => { stop(); CD.refresh(); }) : CD.ui.btn(starting ? '마이크를 켜는 중이에요' : '시작', start, 'primary', { disabled: !!starting }),
       CD.ui.btn('시간 다시 재기', () => { quietMs = 0; }, 'quiet teacher-only'),
-      CD.ui.btn(big ? '작게 보기' : '크게 보기', () => CD.setBig(!big), 'quiet'),
+      CD.ui.btn('크게 보기', () => CD.setBig(true), 'quiet teacher-only'),
     ],
     h('div', { class: 'quiet-stage' },
       box,
       h('div', { class: 'quiet-info' },
         word,
-        h('div', { class: 'meter', aria: { hidden: 'true' } }, meter, h('i', { class: 'mark y' }), h('i', { class: 'mark r' })),
+        h('div', { class: 'meter', aria: { hidden: 'true' } }, meter, yellow, red),
         h('p', { class: 'quiet-time' }, '조용히 지낸 시간 ', timer),
         error ? h('p', { class: 'help', text: error }) : null)),
     h('div', { class: 'tool-row teacher-only', style: { 'margin-top': '1.2rem' } },
       h('label', { class: 'sens' }, h('span', { text: '민감도' }), h('small', { text: '둔하게' }), sens, h('small', { text: '예민하게' }))),
     h('p', { class: 'help small teacher-only', text: '소리는 녹음하지 않고 이 브라우저 안에서 크기만 재요. 아무 데도 보내지 않아요. 교실이 조용한데 노랑이 자주 뜨면 민감도를 낮추세요.' })));
     paintLight();
+    paintMarks();
   }
 
   CD.modules.register({

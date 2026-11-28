@@ -15,11 +15,19 @@
     s.qr.recent = [Object.assign({ at: Date.now() }, item)].concat(s.qr.recent.filter((r) => r.text !== item.text)).slice(0, 8);
     store.save();
   }
+  function saveQr(text, title) {
+    if (new TextEncoder().encode(text).length > 900) {
+      CD.ui.toast('너무 길어요. 900바이트(한글 약 300자)까지 QR로 만들 수 있어요.');
+      return false;
+    }
+    current = { text, title };
+    remember(current);
+    return true;
+  }
+
   /** 다른 화면에서 QR을 띄울 때 */
   CD.showQr = (text, title) => {
-    current = { text: String(text), title: String(title || '') };
-    remember(current);
-    CD.go('qr');
+    if (saveQr(String(text), String(title || ''))) CD.go('qr');
   };
 
   function render(root) {
@@ -31,10 +39,7 @@
       if (e) e.preventDefault();
       const t = text.value.trim();
       if (!t) { CD.ui.toast('주소나 글을 넣어 주세요.'); text.focus(); return; }
-      if (new TextEncoder().encode(t).length > 900) { CD.ui.toast('너무 길어요. 900바이트(한글 약 300자)까지 QR로 만들 수 있어요.'); return; }
-      current = { text: t, title: title.value.trim() };
-      remember(current);
-      CD.refresh();
+      if (saveQr(t, title.value.trim())) CD.refresh();
     };
     const form = h('form', { class: 'qr-form teacher-only', on: { submit: make } },
       h('div', { class: 'field' }, h('label', { for: 'qrText', text: '주소나 글' }), text),
@@ -62,8 +67,7 @@
         h('button', { type: 'button', class: 'text-btn', text: r.title || r.text, title: r.text, on: { click: () => { current = { text: r.text, title: r.title }; CD.refresh(); } } }),
         h('button', { type: 'button', class: 'icon-btn sm', aria: { label: (r.title || r.text) + ' 지우기' }, on: { click: () => { s.qr.recent = s.qr.recent.filter((x) => x !== r); if (current && current.text === r.text) current = null; store.save(); CD.refresh(); } } }, CD.icon('close')))))) : null;
 
-    const big = document.body.classList.contains('big');
-    root.append(CD.ui.page('QR 코드', [CD.ui.btn(big ? '작게 보기' : '크게 보기', () => CD.setBig(!big), 'quiet')],
+    root.append(CD.ui.page('QR 코드', [CD.ui.btn('크게 보기', () => CD.setBig(true), 'quiet teacher-only')],
       h('div', { class: 'qr-layout' },
         h('div', { class: 'qr-main' }, stage),
         h('div', { class: 'qr-aside teacher-only' }, form, linkChips, recent))));

@@ -10,6 +10,7 @@
   const D = CD.date;
   const store = CD.store;
   const SUBJECTS = ['국어', '수학', '사회', '과학', '영어', '도덕', '음악', '미술', '체육', '실과', '창체', '바른 생활', '슬기로운 생활', '즐거운 생활', '안전한 생활', '자율', '동아리', '봉사'];
+  let lastPeriod = '';
 
   function editCell(day, i) {
     const s = store.state;
@@ -29,6 +30,28 @@
     return periods.map((p) => p.label + ' ' + (p.start || '') + (p.end ? '-' + p.end : '')).join('\n');
   }
 
+  function validTime(t) {
+    const [hour, minute] = t.split(':').map(Number);
+    return hour < 24 && minute < 60;
+  }
+
+  // 같은 교시는 줄을 옮겨도 따라간다. 이름을 고친 교시는 시각이나 같은 줄로 잇는다.
+  function periodIndexes(old, rows) {
+    const indexes = rows.map(() => -1);
+    const used = new Set();
+    const match = (same) => rows.forEach((r, i) => {
+      if (indexes[i] >= 0) return;
+      const j = old.findIndex((p, j) => !used.has(j) && same(r, p, i, j));
+      if (j >= 0) { indexes[i] = j; used.add(j); }
+    });
+    const sameTime = (r, p) => r.start === p.start && r.end === p.end;
+    match((r, p) => r.label === p.label && sameTime(r, p));
+    match((r, p) => r.label === p.label);
+    match(sameTime);
+    if (old.length === rows.length) match((r, p, i, j) => i === j);
+    return indexes;
+  }
+
   function editPeriods() {
     const s = store.state;
     CD.ui.form({
@@ -40,23 +63,26 @@
       onSubmit(v) {
         const rows = [];
         const bad = [];
+        const badTime = [];
         v.lines.forEach((line, n) => {
           const m = line.match(/^(.+?)\s+(\d{1,2}:\d{2})\s*[-~–]\s*(\d{1,2}:\d{2})$/);
           if (!m) { bad.push(n + 1); return; }
+          if (!validTime(m[2]) || !validTime(m[3]) || D.minutes(m[2]) >= D.minutes(m[3])) { badTime.push(n + 1); return; }
           const pad = (t) => t.padStart(5, '0');
           rows.push({ label: m[1].trim().slice(0, 10), start: pad(m[2]), end: pad(m[3]), rest: /점심|쉬는|휴식|아침/.test(m[1]) });
         });
         if (bad.length) return bad.join(', ') + '번째 줄을 읽지 못했어요. "1교시 09:00-09:40"처럼 적어 주세요.';
+        if (badTime.length) return badTime.join(', ') + '번째 줄의 시각을 확인해 주세요. 00:00부터 23:59까지 적고 시작은 끝보다 빨라야 해요.';
         if (!rows.length) return '교시를 한 줄 이상 적어 주세요.';
-        // 이름이 같은 교시는 과목을 그대로 옮긴다
-        const old = s.timetable.periods;
+        const indexes = periodIndexes(s.timetable.periods, rows);
+        const move = (row) => indexes.map((i) => row[i] || '');
         const grid = {};
         s.timetable.days.forEach((d) => {
-          grid[d] = rows.map((r) => { const j = old.findIndex((p) => p.label === r.label); return j >= 0 ? (s.timetable.grid[d][j] || '') : ''; });
+          grid[d] = move(s.timetable.grid[d]);
         });
         const changes = {};
         for (const [day, c] of Object.entries(s.timetable.changes || {})) {
-          changes[day] = { off: c.off, note: c.note, row: rows.map((r) => { const j = old.findIndex((p) => p.label === r.label); return j >= 0 ? (c.row[j] || '') : ''; }) };
+          changes[day] = { ...c, row: move(c.row) };
         }
         s.timetable.periods = rows;
         s.timetable.grid = grid;
@@ -159,29 +185,47 @@
       })));
   }
 
+  const periodKey = (info) => info.index + ':' + !!info.waiting;
+
   function render(root) {
-    const s = store.state;
-    const tt = s.timetable;
-    const todayWd = D.weekday(D.iso());
-    const info = CD.nowInfo ? CD.nowInfo(tt) : { index: -1 };
-    const head = h('tr', null, h('th', { class: 'rh' }), tt.days.map((d) => h('th', { class: d === todayWd ? 'today' : '', text: d + (d === todayWd ? ' (오늘)' : '') })));
+    const tt = store.state.timetable;
+    const today = D.iso();
+    const todayWd = D.weekday(today);
+    const todayChange = (tt.changes || {})[today];
+    const plan = CD.dayPlan(tt, today);
+    const days = todayChange && !tt.days.includes(todayWd) ? tt.days.concat(todayWd) : tt.days;
+    const info = CD.nowInfo(tt);
+    lastPeriod = periodKey(info);
+    const head = h('tr', null, h('th', { class: 'rh' }), days.map((d) => {
+      const isToday = d === todayWd;
+      return h('th', { class: isToday ? 'today' : '' }, d + (isToday ? ' (오늘)' : ''),
+        isToday && todayChange && plan.off ? h('small', { class: 'tt-change', text: '수업 없음' }) : null);
+    }));
     const body = tt.periods.map((p, i) => {
       if (p.rest) {
-        return h('tr', { class: 'rest' }, h('th', { class: 'rh' }, p.label, h('small', { text: p.start + (p.end ? '~' + p.end : '') })), h('td', { colspan: String(tt.days.length), class: 'muted', style: { 'padding-left': '0.6rem' }, text: '' }));
+        return h('tr', { class: 'rest' }, h('th', { class: 'rh' }, p.label, h('small', { text: p.start + (p.end ? '~' + p.end : '') })), h('td', { colspan: String(days.length), class: 'muted', style: { 'padding-left': '0.6rem' }, text: '' }));
       }
       return h('tr', null,
         h('th', { class: 'rh' }, p.label, h('small', { text: p.start + (p.end ? '~' + p.end : '') })),
-        tt.days.map((d) => {
+        days.map((d) => {
           const isToday = d === todayWd;
           const isNow = isToday && info.index === i && !info.waiting;
-          const subj = tt.grid[d][i];
+          const hasBase = tt.days.includes(d);
+          const override = isToday && todayChange;
+          const changed = override && !plan.off && plan.changed.has(i);
+          const subj = override ? (plan.row?.[i] || '') : tt.grid[d][i];
+          const off = override && plan.off;
+          const text = subj || (changed ? '수업 없음' : '');
+          const edit = hasBase ? () => editCell(d, i) : () => changeDay(today);
+          const editLabel = override ? (hasBase ? '기초시간표 고치기' : '오늘 시간표 고치기') : '고치기';
           return h('td', { class: (isToday ? 'today' : '') + (isNow ? ' now' : '') },
-            h('button', { type: 'button', aria: { label: d + '요일 ' + p.label + ' ' + (subj || '빈 칸') + ', 고치기' }, on: { click: () => editCell(d, i) } },
-              subj ? subj : h('span', { class: 'ph', text: '+' })));
+            h('button', { type: 'button', aria: { label: d + '요일 ' + p.label + ' ' + (text || (off ? '수업 없음' : '빈 칸')) + ', ' + editLabel }, on: { click: edit } },
+              text || h('span', { class: 'ph', text: off ? '·' : '+' }),
+              changed ? h('small', { class: 'tt-change', text: '바뀜' }) : null));
         }));
     });
     root.append(CD.ui.page('시간표', [CD.ui.btn('오늘만 바꾸기', () => changeDay(D.iso()), 'primary'), CD.ui.btn('다른 날 바꾸기', pickDay), CD.ui.btn('교시와 시간 고치기', editPeriods, 'quiet'), CD.ui.btn('요일 고치기', editDays, 'quiet')],
-      h('p', { class: 'help small', style: { 'margin-bottom': '0.9rem' }, text: '칸을 누르면 기초시간표의 과목을 바꿔요. 교과 교체나 행사로 하루만 달라지면 ‘오늘만 바꾸기’를 눌러요. 교시 시간을 맞춰 두면 오늘 화면에 지금 몇 교시인지 보여요.' }),
+      h('p', { class: 'help small', style: { 'margin-bottom': '0.9rem' }, text: '칸을 누르면 기초시간표를 고쳐요. ‘오늘만 바꾸기’로 과목을 바꾸면 오늘 열에 보여요. 교시 시간을 맞춰 두면 오늘 화면에 지금 몇 교시인지 보여요.' }),
       h('table', { class: 'tt-table' }, h('thead', null, head), h('tbody', null, body)),
       changeList(tt)));
   }
@@ -194,7 +238,7 @@
     render,
     tick() { /* 교시가 바뀌면 다시 그린다 */
       const info = CD.nowInfo(store.state.timetable);
-      if (info.index !== this._last) { this._last = info.index; CD.refresh(); }
+      if (periodKey(info) !== lastPeriod) CD.refresh();
     },
   });
 })(window.CD = window.CD || {});

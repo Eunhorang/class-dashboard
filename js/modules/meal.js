@@ -156,13 +156,23 @@
 
   /* ---------- 학교 고르기 ---------- */
   function pickSchool() {
+    const route = location.hash;
+    const controls = document.activeElement?.closest('.row-btns, .empty');
     CD.ui.form({
       title: '학교 찾기 (나이스)',
       submit: '찾기',
       fields: [{ name: 'q', label: '학교 이름', value: '', required: true, placeholder: '예: 금일초등학교', hint: '학교 이름을 나이스 교육정보 개방 포털에 보내 찾아요. 학생 자료는 보내지 않아요.', maxlength: 40 }],
       onSubmit(v) {
+        const page = document.querySelector('#main .page');
+        if (!page || location.hash !== route) return;
+        page.querySelector('.school-search')?.remove();
+        const status = h('p', { class: 'help school-search', role: 'status', text: '학교를 찾는 중이에요…' });
+        const anchor = controls && page.contains(controls) ? controls : page.querySelector('.page-head');
+        anchor.after(status);
+        const canShow = () => status.isConnected && location.hash === route && !document.querySelector('dialog[open]');
         const q = v.q.trim();
         call('schoolInfo', { SCHUL_NM: q }).then((rows) => {
+          if (!canShow()) return;
           const list = rows.filter((r) => r.ATPT_OFCDC_SC_CODE && r.SD_SCHUL_CODE);
           if (!list.length) { CD.ui.toast('‘' + q + '’로 찾은 학교가 없어요. 이름을 다시 확인해 주세요.'); return; }
           CD.ui.form({
@@ -184,7 +194,9 @@
               ensure();
             },
           });
-        }).catch(() => CD.ui.toast('나이스에 연결하지 못했어요. 인터넷 연결을 확인해 주세요.'));
+        }).catch(() => {
+          if (canShow()) CD.ui.toast('나이스에 연결하지 못했어요. 인터넷 연결을 확인해 주세요.');
+        }).finally(() => status.remove());
       },
     });
   }
@@ -246,8 +258,7 @@
     const allergy = h('label', { class: 'switch teacher-only' },
       h('input', { type: 'checkbox', checked: showAllergy, on: { change: (e) => { showAllergy = e.target.checked; CD.refresh(); } } }),
       h('span', { class: 'track' }), h('span', { text: '알레르기 번호' }));
-    const big = document.body.classList.contains('big');
-    root.append(CD.ui.page('급식', [CD.ui.btn(big ? '작게 보기' : '크게 보기', () => CD.setBig(!big), 'quiet')],
+    root.append(CD.ui.page('급식', [CD.ui.btn('크게 보기', () => CD.setBig(true), 'quiet teacher-only')],
       h('div', { class: 'tool-row' }, nav, h('span', { class: 'muted', text: n.name }), allergy),
       lastError ? h('p', { class: 'help small', text: lastError + '. 받아 둔 것이 있으면 그것을 보여 줘요.' }) : null,
       h('div', { class: 'meal-week' }, cols),
