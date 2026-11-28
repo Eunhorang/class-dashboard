@@ -33,7 +33,7 @@
       title: '학생 넣기',
       submit: '넣기',
       fields: [{
-        name: 'names', label: '이름', type: 'textarea', rows: 8, required: true,
+        name: 'names', label: '이름', type: 'textarea', rows: 8, required: true, trim: false,
         placeholder: '한 줄에 한 명씩 적거나, 엑셀·나이스에서 번호와 이름 칸을 그대로 복사해 붙여 넣어요.',
         hint: '번호 칸이나 "1. 김민준"처럼 앞에 붙은 번호는 알아서 빼고 번호는 지금 명단 다음부터 이어서 매겨요.',
       }],
@@ -77,15 +77,68 @@
     });
   }
 
+  function removeRecords(s, id) {
+    const undo = [];
+    const { seats } = s;
+    const maps = [
+      ...Object.values(s.attendance.log), ...Object.values(s.reading.log),
+      ...s.grades.map((g) => g.res), ...[...s.homework, ...s.forms, ...s.missions].map((it) => it.done),
+      seats.fixed, seats.front,
+    ];
+    maps.forEach((map) => {
+      if (!Object.prototype.hasOwnProperty.call(map, id)) return;
+      const value = map[id];
+      delete map[id];
+      undo.push(() => { map[id] = value; });
+    });
+    const replace = (obj, key, value) => {
+      const before = obj[key];
+      obj[key] = value;
+      undo.push(() => { obj[key] = before; });
+    };
+    const notes = s.notes;
+    for (let i = notes.length - 1; i >= 0; i--) {
+      const note = notes[i];
+      if (!note.sids.includes(id)) continue;
+      const rest = note.sids.filter((sid) => sid !== id);
+      if (rest.length) replace(note, 'sids', rest);
+      else {
+        notes.splice(i, 1);
+        undo.push(() => { notes.splice(i, 0, note); });
+      }
+    }
+    s.roles.list.forEach((role) => {
+      if (role.sids.includes(id)) replace(role, 'sids', role.sids.filter((sid) => sid !== id));
+    });
+    if (seats.cells.includes(id)) replace(seats, 'cells', seats.cells.map((sid) => sid === id ? '' : sid));
+    if (seats.apart.some((pair) => pair.includes(id))) replace(seats, 'apart', seats.apart.filter((pair) => !pair.includes(id)));
+    return () => { undo.reverse().forEach((fn) => fn()); };
+  }
+
   async function remove(k) {
-    const ok = await CD.ui.confirm({ title: '학생 지우기', body: CD.ko.josa(k.name, '을/를') + ' 명단에서 지울까요? 전학이라면 지우지 말고 ‘전학 감’으로 표시하는 편이 기록이 남아 좋아요.', ok: '지우기', danger: true });
+    const s = store.state;
+    const counts = [
+      ['출결', Object.values(s.attendance.log).filter((log) => log[k.id]).length],
+      ['관찰 기록', s.notes.filter((n) => n.sids.includes(k.id)).length],
+      ['평가 결과', s.grades.filter((g) => g.res[k.id] != null).length],
+    ].filter(([, n]) => n);
+    const records = counts.length ? ' ' + counts.map(([label, n]) => label + ' ' + n + '건').join(', ') + '을 함께 정리해요. 여러 학생의 관찰 기록에서는 이 학생 이름만 빼요.' : '';
+    const ok = await CD.ui.confirm({ title: '학생 지우기', body: CD.ko.josa(k.name, '을/를') + ' 명단에서 지울까요?' + records + ' 도장과 맡은 역할, 자리 배치에서도 빠져요. 전학이라면 ‘전학 감’으로 표시하면 지난 기록이 남아요.', ok: '지우기', danger: true });
     if (!ok) return;
-    const list = store.state.students;
+    const list = s.students;
     const at = list.indexOf(k);
+    if (s !== store.state || at < 0) return;
+    const restoreRecords = removeRecords(s, k.id);
     list.splice(at, 1);
     store.save();
     CD.refresh();
-    CD.ui.toast(CD.ko.josa(k.name, '을/를') + ' 지웠어요.', { action: '되돌리기', fn: () => { list.splice(at, 0, k); store.save(); CD.refresh(); } });
+    CD.ui.toast(CD.ko.josa(k.name, '을/를') + ' 지웠어요.', { action: '되돌리기', fn: () => {
+      if (s !== store.state) { CD.ui.toast('다른 탭에서 자료가 바뀌어서 되돌리지 못했어요.'); return; }
+      list.splice(at, 0, k);
+      restoreRecords();
+      store.save();
+      CD.refresh();
+    } });
   }
 
   function renumber() {

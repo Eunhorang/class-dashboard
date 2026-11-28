@@ -70,18 +70,11 @@
     return unit === '개' ? '하나' : '한 명';
   }
 
-  // 엑셀·나이스 표 한 줄: 번호처럼 숫자만 있는 칸은 건너뛰고 처음 나오는 글자 칸을 이름으로 쓴다.
-  function cleanCell(line) {
-    const cells = line.split('\t').map((c) => c.trim()).filter(Boolean);
-    let s;
-    if (cells.length > 1) {
-      s = cells.find((c) => !/^[\d.\-/:\s]+$/.test(c)) || cells[0];
-    } else {
-      s = cells[0] || '';
-      // "1. 김민준", "3) 이서연", "12번 박도윤", "7 최하은" 앞 번호 떼기
-      const m = s.match(/^(\d{1,3})(?:\s*[.)번]\s*|\s+)(.+)$/);
-      if (m && /[^\d\s]/.test(m[2])) s = m[2];
-    }
+  function cleanName(value) {
+    let s = (value || '').trim();
+    // "1. 김민준", "3) 이서연", "12번 박도윤", "7 최하은" 앞 번호 떼기
+    const m = s.match(/^(\d{1,3})(?:\s*[.)번]\s*|\s+)(.+)$/);
+    if (m && /[^\d\s]/.test(m[2])) s = m[2];
     return s.replace(/\s+/g, ' ').trim().slice(0, 40);
   }
 
@@ -89,15 +82,25 @@
   function parseNames(text) {
     const out = [];
     const lines = String(text || '').replace(/\r\n?/g, '\n').split('\n');
-    // 엑셀·나이스 표의 머리줄(번호, 이름, 성별 …)은 이름이 아니라서 건너뛴다
-    const HEAD = /^(번호|출석번호|이름|성명|성별|학번|학년|반|생년월일|비고|연락처)$/;
+    const NAME_HEAD = /^(이름|성명)$/;
+    const HEAD = /^(번호|출석번호|이름|성명|성별|학번|학년|반|학년\s*\/?\s*반|생년월일|비고|연락처)$/;
+    const TABLE_DETAIL = /^(?:[\d.\-/:\s]+|\d+\s*학년(?:\s*[-/]?\s*\d+\s*반)?|\d+\s*[반번]|남|여|남자|여자|남성|여성|m|f)$/i;
+    let nameCol = -1;
     for (const line of lines) {
       if (!line.trim()) continue;
-      const cells = line.split('\t').map((c) => c.trim()).filter(Boolean);
-      if (cells.some((c) => HEAD.test(c)) && (cells.length > 1 || /^(이름|성명)$/.test(cells[0]))) continue;
-      const parts = line.includes('\t') ? [line] : line.split(/[,，、;；]/);
+      const cells = line.split('\t').map((c) => c.trim());
+      let parts;
+      if (cells.length > 1) {
+        const header = cells.findIndex((c) => NAME_HEAD.test(c));
+        if (header >= 0 || cells.every((c) => !c || HEAD.test(c))) { nameCol = header; continue; }
+        // 빈 칸도 열 위치에 포함한다. 이름 열을 아는 표에서는 그 칸만 읽는다.
+        parts = [nameCol >= 0 ? cells[nameCol] : cells.find((c) => c && !HEAD.test(c) && !TABLE_DETAIL.test(c))];
+      } else {
+        if (NAME_HEAD.test(cells[0])) continue;
+        parts = line.split(/[,，、;；]/);
+      }
       for (const p of parts) {
-        const name = cleanCell(p);
+        const name = cleanName(p);
         if (name) out.push(name);
         if (out.length >= 500) return out;
       }
