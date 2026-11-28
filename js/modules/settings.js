@@ -8,8 +8,11 @@
   const D = CD.date;
   const store = CD.store;
   const B = CD.backupFile;
+  const retentionNote = '되돌리기 사본은 ' + store.PREVIOUS_DAYS + '일 뒤 저절로 지워져요.';
   let updateBackupStatus = null;
+  let updatePrevious = null;
   B.onChange(() => { if (updateBackupStatus) updateBackupStatus(); });
+  store.onChange((s, why) => { if (why === 'previous-change' && updatePrevious) updatePrevious(); });
 
   const FEATURE_INFO = {
     attendance: '날마다 결석·지각·조퇴·결과, 달별로 모아 보기',
@@ -95,7 +98,7 @@
     if (!next) { CD.ui.toast('학급 대시보드 백업 파일이 아니에요. 다른 파일을 골라 주세요.'); return; }
     const ok = await CD.ui.confirm({
       title: '백업 파일로 되살리기',
-      body: '‘' + next.profile.title + '’ 백업(학생 ' + next.students.length + '명)으로 바꿀까요? 지금 자료는 설정에서 되돌릴 수 있어요. 자동 백업을 쓰고 있다면 기존 파일 연결은 끊겨요.',
+      body: '‘' + next.profile.title + '’ 백업(학생 ' + next.students.length + '명)으로 바꿀까요? 지금 자료는 설정에서 되돌릴 수 있어요. ' + retentionNote + ' 자동 백업을 쓰고 있다면 기존 파일 연결은 끊겨요.',
       ok: '되살리기', danger: true,
     });
     if (!ok) return;
@@ -107,6 +110,11 @@
   function previousBackup() {
     const prev = store.previous();
     if (!prev) return null;
+    const expected = { id: prev.id, at: prev.at };
+    const date = (ts) => {
+      const t = new Date(ts);
+      return t.getFullYear() + '년 ' + D.longDate(D.iso(t));
+    };
     const reasons = {
       restore: '백업 파일을 불러오기 전', 'auto-restore': '자동 백업 파일을 불러오기 전',
       sample: '예시를 지우기 전', 'new-year': '새 학년도를 시작하기 전', undo: '되돌리기 전',
@@ -115,15 +123,27 @@
     const undo = async () => {
       const ok = await CD.ui.confirm({
         title: '바로 전 상태로 되돌리기',
-        body: desc + ' 자료로 되돌릴까요? 지금 자료는 다시 되돌릴 수 있게 남겨요. 자동 백업을 쓰고 있다면 기존 파일 연결은 끊겨요.',
+        body: desc + ' 자료로 되돌릴까요? 지금 자료는 다시 되돌릴 수 있게 남겨요. ' + retentionNote + ' 자동 백업을 쓰고 있다면 기존 파일 연결은 끊겨요.',
         ok: '되돌리기', danger: true,
       });
       if (!ok) return;
-      if (!store.restorePrevious()) { replaceFailed(); return; }
+      if (!store.restorePrevious(expected)) { CD.ui.toast('바로 전 자료로 되돌리지 못했어요. 남은 사본과 브라우저 저장 공간을 확인해 주세요.'); return; }
       CD.ui.toast('바로 전 자료로 돌아왔어요.');
       CD.go('home');
     };
-    return h('div', { class: 'row-btns' }, CD.ui.btn('바로 전 상태로 되돌리기', undo), h('p', { class: 'help small', text: desc + ' 자료 · ' + when(prev.at) }));
+    const remove = async () => {
+      const ok = await CD.ui.confirm({
+        title: '바로 전 자료 지우기',
+        body: '브라우저에 남겨 둔 바로 전 자료를 지울까요? 지우면 이 사본으로 되돌릴 수 없어요.',
+        ok: '지우기', danger: true,
+      });
+      if (!ok) return;
+      if (!store.removePrevious(expected)) { CD.ui.toast('바로 전 자료를 지우지 못했어요. 남은 사본을 확인해 주세요.'); return; }
+      CD.ui.toast('바로 전 자료를 지웠어요.');
+    };
+    return h('div', { class: 'auto-backup' },
+      h('p', { class: 'help small', text: desc + ' 자료예요. ' + date(prev.at) + '에 만들었어요. ' + date(prev.expiresAt) + '에 저절로 지워져요.' }),
+      h('div', { class: 'row-btns' }, CD.ui.btn('바로 전 상태로 되돌리기', undo), CD.ui.btn('바로 전 자료 지우기', remove, 'quiet')));
   }
 
   function unreadableBackups() {
@@ -150,7 +170,7 @@
   async function startNewYear(v) {
     const ok = await CD.ui.confirm({
       title: '지난 학년도 백업 받기',
-      body: '먼저 백업 파일을 받아 주세요. 파일을 받은 뒤 새 학년도를 시작하면 지난 학년도 학생 명단과 기록을 비워요. 자동 백업을 쓰고 있다면 기존 파일 연결은 끊겨요.',
+      body: '먼저 백업 파일을 받아 주세요. 파일을 받은 뒤 새 학년도를 시작하면 지난 학년도 학생 명단과 기록을 비워요. ' + retentionNote + ' 자동 백업을 쓰고 있다면 기존 파일 연결은 끊겨요.',
       beforeOk: { label: '백업 파일 저장', run: B.download, required: true },
       ok: '백업을 받았어요. 새로 시작하기', danger: true,
     });
@@ -244,6 +264,14 @@
 
     const file = h('input', { type: 'file', accept: '.json,application/json', hidden: true, on: { change: (e) => { restore(e.target.files[0]); e.target.value = ''; } } });
     const lastBackup = h('p', { class: 'help small', text: ago(s.meta.lastBackupAt) });
+    const before = h('div');
+    updatePrevious = () => {
+      const copy = previousBackup();
+      if (copy) before.replaceChildren(copy);
+      else before.replaceChildren();
+      before.hidden = !copy;
+    };
+    updatePrevious();
     const auto = h('div', null, autoBackup());
     updateBackupStatus = () => {
       lastBackup.textContent = ago(store.state.meta.lastBackupAt);
@@ -255,7 +283,7 @@
         h('p', { class: 'help', text: '자료는 이 컴퓨터의 브라우저에만 저장돼요. 백업 파일에는 출결, 관찰 기록, 평가 결과도 들어 있으니 안전한 곳에 두세요. 학교 컴퓨터는 다시 켜면 지워지기도 하니 일주일에 한 번쯤 백업 파일을 저장해 두세요. 다른 컴퓨터에서는 ‘백업 파일 불러오기’로 똑같이 되살려요.' }),
         lastBackup,
         h('div', { class: 'row-btns' }, CD.ui.btn('백업 파일 저장', B.download, 'primary'), CD.ui.btn('백업 파일 불러오기', () => file.click()), file),
-        previousBackup(), unreadableBackups(), auto));
+        before, unreadableBackups(), auto));
 
     const year2 = h('section', { class: 'section' },
       h('h2', { text: '새 학년도' }),
@@ -272,5 +300,5 @@
     root.append(CD.ui.page('설정', [], h('div', { class: 'settings' }, local, profile, features, neis, sound, backup, year2, about)));
   }
 
-  CD.modules.register({ id: 'settings', title: '설정', group: 'manage', order: 999, always: true, bottom: true, render, leave() { updateBackupStatus = null; } });
+  CD.modules.register({ id: 'settings', title: '설정', group: 'manage', order: 999, always: true, bottom: true, render, leave() { updateBackupStatus = null; updatePrevious = null; } });
 })(window.CD = window.CD || {});

@@ -158,7 +158,7 @@
     try { const t = new Date(JSON.parse(text).exportedAt); if (!isNaN(t)) when = CD.date.shortDate(CD.date.iso(t)) + ' ' + String(t.getHours()).padStart(2, '0') + ':' + String(t.getMinutes()).padStart(2, '0'); } catch (e) { /* 날짜 없음 */ }
     const ok = await CD.ui.confirm({
       title: '자동 백업 파일 불러와 이어 쓰기',
-      body: '‘' + next.profile.title + '’ 자료(학생 ' + next.students.length + '명' + (when ? ', ' + when + '에 저장' : '') + ')로 바꿀까요? 바꾸기 전 자료는 설정에서 되돌릴 수 있어요. 앞으로 바뀌는 내용은 지금 고른 파일에 이어서 저장해요.',
+      body: '‘' + next.profile.title + '’ 자료(학생 ' + next.students.length + '명' + (when ? ', ' + when + '에 저장' : '') + ')로 바꿀까요? 앞으로 바뀌는 내용은 지금 고른 파일에 이어서 저장해요. 바꾸기 전 자료는 설정에서 되돌릴 수 있고 ' + store.PREVIOUS_DAYS + '일 뒤 지워져요.',
       ok: '불러와 이어 쓰기',
       danger: true,
     });
@@ -232,9 +232,10 @@
     const localFailed = !store.canSave;
     const autoFailed = !!(connection && connection.failed);
     const recovered = store.recoveredUnreadable;
+    const archived = !recovered && store.unreadableCopies().length > 0;
     const urgent = localFailed || autoFailed || recovered;
     const n = nudge();
-    bar.hidden = !urgent && !n;
+    bar.hidden = !urgent && !n && !archived;
     bar.style.display = urgent ? 'flex' : '';
     bar.style.position = urgent ? 'sticky' : '';
     bar.style.top = urgent ? document.querySelector('.topbar').offsetHeight + 'px' : '';
@@ -243,7 +244,7 @@
     const btn = (text, fn) => h('button', { type: 'button', class: 'text-btn teacher-only', text, on: { click: fn } });
     const settings = () => CD.go('settings');
     let message = '';
-    let actions;
+    let actions = () => [];
     if (urgent) {
       message = [
         localFailed && '이 브라우저에 저장하지 못하고 있어요. 지금 자료를 백업 파일로 남겨 두세요.',
@@ -251,7 +252,7 @@
         recovered && '전에 저장한 자료를 읽지 못해서 처음에 예시를 열었어요. 설정에서 읽지 못한 자료를 확인할 수 있어요.',
       ].filter(Boolean).join(' ');
       actions = () => [localFailed || autoFailed ? btn('백업 파일 저장', download) : null,
-        recovered ? btn('읽지 못한 자료 보기', settings) : autoFailed ? btn('자동 백업 설정', settings) : null];
+        recovered ? btn('읽지 못한 자료 보기', settings) : autoFailed && !archived ? btn('자동 백업 설정', settings) : null];
     } else if (n && n.kind === 'paused') {
       message = '자동 백업이 멈춰 있어요. 쓰기를 허락하면 이어서 저장해요.';
       actions = () => [btn('이어서 저장하기', resume)];
@@ -259,7 +260,12 @@
       message = n.kind === 'old' ? '백업한 지 ' + n.days + '일 지났어요.'
         : n.kind === 'sample-edited' ? '예시를 고치거나 새로 적은 내용이 있어요. 백업 파일로 남겨 두세요.'
         : '아직 백업 파일을 한 번도 저장하지 않았어요.';
-      actions = () => [btn('백업 파일 저장', download), supported ? btn('자동 백업 켜기', settings) : null];
+      actions = () => [btn('백업 파일 저장', download), supported && !archived ? btn('자동 백업 켜기', settings) : null];
+    }
+    if (archived) {
+      message += (message ? ' ' : '') + '읽지 못한 옛 자료가 남아 있어요. 설정에서 확인할 수 있어요.';
+      const backupActions = actions;
+      actions = () => [...backupActions(), btn('읽지 못한 자료 보기', settings)];
     }
     if (message === barMessage) return;
     barMessage = message;

@@ -8,6 +8,7 @@
 
   const KEY = 'class-dashboard/v1';
   const BEFORE_KEY = 'class-dashboard/before-restore';
+  const PREVIOUS_DAYS = 30;
   const UNREADABLE_PREFIX = KEY + '-unreadable-';
   const WHEEL_KEY = 'bingle-wheel/v1';
   const D = CD.date;
@@ -310,7 +311,9 @@
   /* ---------- 읽고 쓰기 ---------- */
   let state = null;
   let timer = 0;
+  let previousTimer = 0;
   let dirty = false;
+  let unsavedEdits = false;
   let canSave = true;
   let recovery = null;
   let pendingExternal = null;
@@ -363,6 +366,7 @@
       }
     }
     if (!state) { state = sample(); dirty = true; }
+    previous();
     return state;
   }
   function writeNow() {
@@ -375,6 +379,7 @@
       localStorage.setItem(KEY, JSON.stringify(state));
       canSave = true;
       dirty = false;
+      unsavedEdits = false;
     } catch (e) {
       canSave = false;
     }
@@ -385,25 +390,42 @@
     state.meta.updatedAt = Date.now();
     state.meta.edited = true;
     dirty = true;
+    unsavedEdits = true;
     clearTimeout(timer);
     timer = setTimeout(writeNow, 200);
     emit('edit');
   }
   window.addEventListener('pagehide', writeNow);
-  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') writeNow(); });
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') writeNow();
+    else previous();
+  });
 
   function acceptExternal(next) {
+    const discardedEdits = unsavedEdits;
     clearTimeout(timer);
     timer = 0;
     pendingExternal = null;
     dirty = false;
+    unsavedEdits = false;
     state = next;
     emit('external');
+    if (discardedEdits) emit('external-discarded');
   }
   function applyPendingExternal() {
     if (pendingExternal && !document.querySelector('dialog[open]')) acceptExternal(pendingExternal);
   }
   window.addEventListener('storage', (e) => {
+    if (e.key === BEFORE_KEY) {
+      previous();
+      emit('previous-change');
+      return;
+    }
+    if (e.key && e.key.startsWith(UNREADABLE_PREFIX)) {
+      if (recovery && recovery.key === e.key && e.newValue === null) recovery = null;
+      emit('storage-status');
+      return;
+    }
     if (e.key !== KEY || !e.newValue) return;
     try {
       const next = normalize(JSON.parse(e.newValue));
@@ -438,20 +460,46 @@
     return null;
   }
   function previous() {
+    clearTimeout(previousTimer);
     try {
-      const copy = JSON.parse(localStorage.getItem(BEFORE_KEY));
-      return copy && copy.data && copy.data.v === 1 ? copy : null;
+      const raw = localStorage.getItem(BEFORE_KEY);
+      if (raw === null) return null;
+      let copy;
+      try { copy = JSON.parse(raw); } catch (e) { /* 읽을 수 없는 사본도 정리한다 */ }
+      const expiresAt = copy && Number.isFinite(copy.at) ? copy.at + PREVIOUS_DAYS * 86400000 : 0;
+      const remaining = expiresAt - Date.now();
+      if (remaining <= 0) {
+        if (localStorage.getItem(BEFORE_KEY) === raw) {
+          localStorage.removeItem(BEFORE_KEY);
+          emit('previous-change');
+        }
+        return null;
+      }
+      // 브라우저의 타이머 범위를 넘는 기간은 나눠 기다린다.
+      previousTimer = setTimeout(previous, Math.min(remaining, 0x7fffffff));
+      return copy.data && copy.data.v === 1 ? { ...copy, expiresAt } : null;
     } catch (e) { return null; }
+  }
+  function matchesPrevious(copy, expected) {
+    return copy && (!expected || (copy.at === expected.at && copy.id === expected.id));
+  }
+  function removePrevious(expected) {
+    if (!matchesPrevious(previous(), expected)) return false;
+    try { localStorage.removeItem(BEFORE_KEY); } catch (e) { return false; }
+    clearTimeout(previousTimer);
+    emit('previous-change');
+    return true;
   }
   function replace(next, reason = 'restore') {
     if (pendingExternal) return false;
+    previous();
     const replacement = { ...next, meta: { ...next.meta, sample: reason === 'undo' && next.meta.sample, replaceId: CD.uid() } };
     let oldCopy;
     let savedCopy = false;
     try {
       preserveUnreadable();
       oldCopy = localStorage.getItem(BEFORE_KEY);
-      localStorage.setItem(BEFORE_KEY, JSON.stringify({ at: Date.now(), reason, data: state }));
+      localStorage.setItem(BEFORE_KEY, JSON.stringify({ id: replacement.meta.replaceId, at: Date.now(), reason, data: state }));
       savedCopy = true;
       localStorage.setItem(KEY, JSON.stringify(replacement));
     } catch (e) {
@@ -467,14 +515,16 @@
     clearTimeout(timer);
     timer = 0;
     dirty = false;
+    unsavedEdits = false;
     canSave = true;
     state = replacement;
+    previous();
     emit('replace');
     return true;
   }
-  function restorePrevious() {
+  function restorePrevious(expected) {
     const copy = previous();
-    const next = copy && normalize(copy.data);
+    const next = matchesPrevious(copy, expected) && normalize(copy.data);
     return !!next && replace(next, 'undo');
   }
 
@@ -533,6 +583,7 @@
 
   CD.store = {
     KEY,
+    PREVIOUS_DAYS,
     DEFAULT_PERIODS,
     get state() { return state; },
     get canSave() { return canSave; },
@@ -552,6 +603,7 @@
     parseBackup,
     replace,
     previous,
+    removePrevious,
     restorePrevious,
     startNewYear,
     clearSample,

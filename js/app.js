@@ -116,11 +116,12 @@
   }
   async function clearSample() {
     const edited = store.state.meta.edited;
+    const body = edited
+      ? '예시뿐 아니라 지금까지 적은 것도 지워져요. 남겨 둘 내용이 있으면 먼저 백업 파일을 받아 두세요.'
+      : '예시로 넣어 둔 학생, 시간표, 체크, 운영비를 모두 지우고 빈 대시보드에서 시작해요. 학습 사이트와 게임 문제도 함께 지워져요.';
     const ok = await CD.ui.confirm({
       title: '예시 자료 지우기',
-      body: edited
-        ? '예시뿐 아니라 지금까지 적은 것도 지워져요. 남겨 둘 내용이 있으면 먼저 백업 파일을 받아 두세요.'
-        : '예시로 넣어 둔 학생, 시간표, 체크, 운영비를 모두 지우고 빈 대시보드에서 시작해요. 학습 사이트와 게임 문제도 함께 지워져요.',
+      body: body + ' 되돌리기 사본은 ' + store.PREVIOUS_DAYS + '일 뒤 저절로 지워져요.',
       beforeOk: edited ? { label: '백업 파일 저장', run: CD.backupFile.download } : null,
       ok: '지우고 시작하기', danger: true,
     });
@@ -230,6 +231,7 @@
       if (why === 'replace') CD.ui.privacy.close();
       if (why === 'external' || why === 'replace') render();
       if (why === 'edit') { renderNav(); renderSampleBar(); }
+      if (why === 'external-discarded') CD.ui.toast('다른 탭의 자료를 반영하면서 이 탭에서 바꾼 내용 일부를 저장하지 못했어요.');
     });
 
     window.addEventListener('hashchange', render);
