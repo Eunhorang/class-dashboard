@@ -13,6 +13,8 @@
 
   let picked = null;  // 처음 누른 자리 번호 또는 { sid } (자리 없는 학생)
   let undo = null;    // 바로 전 배치
+  let roomView = null;
+  let scrollLeft = 0;
 
   const seats = () => store.state.seats;
   const activeIds = () => new Set(store.students().map((k) => k.id));
@@ -186,7 +188,10 @@
     // 짝으로 붙이면 두 자리마다 통로를 둔다
     const colPos = (c) => (s.pair ? c + Math.floor(c / 2) : c) + 1;
     const template = [];
-    for (let c = 0; c < s.cols; c++) { template.push('minmax(0, 1fr)'); if (s.pair && c % 2 === 1 && c < s.cols - 1) template.push('0.9rem'); }
+    for (let c = 0; c < s.cols; c++) {
+      template.push('minmax(var(--desk-min, 0px), 1fr)');
+      if (s.pair && c % 2 === 1 && c < s.cols - 1) template.push('var(--desk-aisle, 0.9rem)');
+    }
     const grid = h('div', { class: 'seat-grid' });
     grid.style.setProperty('grid-template-columns', template.join(' '));
     for (let i = 0; i < cells.length; i++) {
@@ -205,7 +210,9 @@
       grid.append(el);
     }
     const board = h('div', { class: 'seat-board', text: '칠판 · 교탁' });
-    return h('div', { class: 'seat-room' + (teacher ? ' is-teacher' : '') }, teacher ? [grid, board] : [board, grid]);
+    const attrs = { class: 'seat-room' + (teacher ? ' is-teacher' : '') };
+    if (!forPrint) Object.assign(attrs, { tabindex: 0, role: 'region', aria: { label: '자리 배치표' } });
+    return h('div', attrs, teacher ? [grid, board] : [board, grid]);
   }
 
   function printChart(cells) {
@@ -239,23 +246,24 @@
         h('input', { type: 'radio', name: 'seat-view', value: v, checked: s.view === v, on: { change: () => { s.view = v; store.save(); CD.refresh(); } } }),
         h('span', { text: l }))));
     const rulesCount = Object.keys(s.fixed).length + Object.keys(s.front).length + s.apart.length;
-    const big = document.body.classList.contains('big');
+    roomView = room(cells, false);
     root.append(CD.ui.page('자리 배치', [
       CD.ui.btn('자리 바꾸기', shuffle, 'primary teacher-only'),
       CD.ui.btn('자리 조건' + (rulesCount ? ' ' + rulesCount : ''), editRules, 'teacher-only'),
       CD.ui.btn('교실 모양', editShape, 'quiet teacher-only'),
       CD.ui.btn('인쇄', () => printChart(cells), 'quiet teacher-only'),
-      CD.ui.btn(big ? '작게 보기' : '크게 보기', () => CD.setBig(!big), 'quiet'),
+      CD.ui.btn('크게 보기', () => CD.setBig(true), 'quiet teacher-only'),
     ],
     h('div', { class: 'tool-row teacher-only' }, viewSeg,
       h('p', { class: 'help small', text: picked !== null ? '바꿀 자리를 하나 더 누르세요. 같은 자리를 다시 누르면 취소돼요.' : '두 자리를 차례로 누르면 서로 바꿔요.' + (s.at ? ' 마지막으로 바꾼 날: ' + D.shortDate(D.iso(new Date(s.at))) : '') })),
-    room(cells, false),
+    roomView,
     unseated.length ? h('div', { class: 'seat-wait teacher-only' },
       h('p', null, h('b', { text: '자리가 없는 학생 ' + unseated.length + '명' }), ' · 이름을 누른 다음 앉힐 자리를 누르세요.'),
       h('div', { class: 'row-btns' }, unseated.map((k) => h('button', {
         type: 'button', class: 'btn sm' + (picked && picked.sid === k.id ? ' primary' : ''), text: k.no + ' ' + k.name,
         on: { click: () => { picked = picked && picked.sid === k.id ? null : { sid: k.id }; CD.refresh(); } },
       })))) : null));
+    roomView.scrollLeft = scrollLeft;
   }
 
   CD.modules.register({
@@ -264,6 +272,10 @@
     group: 'manage',
     order: 202,
     render,
-    leave(changed) { if (changed) picked = null; },
+    leave(changed) {
+      if (changed) picked = null;
+      scrollLeft = !changed && roomView ? roomView.scrollLeft : 0;
+      roomView = null;
+    },
   });
 })(window.CD = window.CD || {});

@@ -97,13 +97,12 @@
     const p = P();
     const pct = p.goal ? p.count / p.goal : 0;
     const done = p.count >= p.goal;
-    const big = document.body.classList.contains('big');
     const reasons = h('div', { class: 'row-btns praise-reasons' }, p.reasons.map((r) => h('button', { type: 'button', class: 'btn', text: r, on: { click: () => add(1, r) } })));
     const recent = p.log.slice(-8).reverse();
     root.append(CD.ui.page('칭찬 온도계', [
       CD.ui.btn('목표와 보상', editGoal, 'teacher-only'),
       CD.ui.btn('새 목표 시작', restart, (done ? 'primary' : 'quiet') + ' teacher-only'),
-      CD.ui.btn(big ? '작게 보기' : '크게 보기', () => CD.setBig(!big), 'quiet'),
+      CD.ui.btn('크게 보기', () => CD.setBig(true), 'quiet teacher-only'),
     ],
     h('div', { class: 'praise-layout' },
       h('div', { class: 'praise-stage' },

@@ -87,14 +87,13 @@
   function render(root, ctx) {
     const date = /^\d{4}-\d{2}-\d{2}$/.test(ctx.params[0] || '') ? ctx.params[0] : D.iso();
     const note = find(date);
-    const big = document.body.classList.contains('big');
     const actions = [
       CD.ui.btn(note ? '고치기' : '쓰기', () => edit(date), 'primary'),
       note ? CD.ui.btn('복사하기', async () => {
         const text = D.longDate(date) + ' 알림장\n' + note.items.map((t, i) => (i + 1) + '. ' + t).join('\n');
         CD.ui.toast(await CD.copyText(text) ? '알림장을 복사했어요. 학급 누리집이나 메신저에 붙여 넣으세요.' : '복사하지 못했어요. 다시 눌러 주세요.');
       }, 'quiet') : null,
-      note ? CD.ui.btn(big ? '작게 보기' : '크게 보기', () => CD.setBig(!big), 'quiet') : null,
+      note ? CD.ui.btn('크게 보기', () => CD.setBig(true), 'quiet teacher-only') : null,
     ].filter(Boolean);
     const body = note
       ? h('ol', { class: 'note-list' }, note.items.map((t, i) => h('li', null, h('span', { text: String(i + 1) }), t)))
@@ -102,7 +101,7 @@
     const recent = store.state.notices.filter((n) => n.date !== date).sort((a, b) => b.date.localeCompare(a.date)).slice(0, 6);
     const often = oftenUsed();
     const chip = (t) => h('button', { type: 'button', class: 'btn sm', text: t, on: { click: () => appendLine(date, t) } });
-    const phrases = big ? null : h('section', { class: 'section phrases', style: { 'margin-top': '1.6rem' } },
+    const phrases = h('section', { class: 'section phrases teacher-only', style: { 'margin-top': '1.6rem' } },
       h('div', { class: 'section-head' }, h('h2', { text: '자주 쓰는 문장' }), h('button', { type: 'button', class: 'text-btn', text: '문장 고치기', on: { click: editPhrases } })),
       h('div', { class: 'ruled', style: { 'padding-top': '0.8rem', display: 'grid', gap: '0.7rem' } },
         store.state.noticePhrases.length ? h('div', { class: 'row-btns' }, store.state.noticePhrases.map(chip)) : h('p', { class: 'help small', text: '‘문장 고치기’로 자주 쓰는 줄을 넣어 두세요.' }),
@@ -111,9 +110,9 @@
         h('p', { class: 'help small', text: '누르면 ' + D.shortDate(date) + ' 알림장 맨 아래에 그 줄이 붙어요.' })));
     root.append(CD.ui.page('알림장', actions,
       h('div', { class: 'board-head' }, CD.dayNav(date, 'notice')),
-      h('div', { class: big ? 'notice-big' : '' }, body),
+      body,
       phrases,
-      recent.length && !big ? h('section', { class: 'section', style: { 'margin-top': '2rem' } },
+      recent.length ? h('section', { class: 'section teacher-only', style: { 'margin-top': '2rem' } },
         h('h2', { text: '지난 알림장' }),
         h('ul', { class: 'items' }, recent.map((n) => h('li', null, h('button', { type: 'button', on: { click: () => CD.go('notice/' + n.date) } },
           h('span', { class: 't', text: D.longDate(n.date) }),

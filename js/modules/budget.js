@@ -113,7 +113,8 @@
         h('td', { class: 'num', text: (r.e.kind === 'in' ? '+' : '-') + CD.won(r.e.amount) }),
         h('td', { class: 'num', text: CD.won(r.left) }),
         h('td', { style: { 'text-align': 'right' } }, CD.ui.btn('고치기', () => entryForm(r.e.kind, r.e), 'quiet sm'))))));
-    root.append(CD.ui.page('학급운영비', actions, summary, filter, table));
+    const scroller = h('div', { class: 'table-scroll', tabindex: 0, role: 'region', aria: { label: '학급운영비 내역' } }, table);
+    root.append(CD.ui.page('학급운영비', actions, summary, filter, scroller));
   }
 
   CD.modules.register({ id: 'budget', title: '학급운영비', group: 'manage', order: 210, render });
