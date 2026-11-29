@@ -1,12 +1,13 @@
 /*
  * 학급 대시보드 — 저장
- * 모든 자료를 이 브라우저의 localStorage 한 칸에 둔다. 서버로 보내는 것은 없다.
+ * 자료를 이 브라우저의 localStorage에 둔다. 옛 탭이 저장할 때를 대비해 업무 사본도 남긴다.
  * 다른 컴퓨터로 옮기거나 학교 컴퓨터가 초기화될 때를 대비해 백업 파일로 내보내고 되살린다.
  */
 (function (CD) {
   'use strict';
 
   const KEY = 'class-dashboard/v1';
+  const TASK_COPY_KEY = 'class-dashboard/tasks-copy-v1';
   const BEFORE_KEY = 'class-dashboard/before-restore';
   const PREVIOUS_DAYS = 30;
   const UNREADABLE_PREFIX = KEY + '-unreadable-';
@@ -360,8 +361,10 @@
   let previousTimer = 0;
   let dirty = false;
   let unsavedEdits = false;
+  let unsavedTasks = false;
   let canSave = true;
   let recovery = null;
+  let recoveredLegacyTasks = false;
   let pendingExternal = null;
   const listeners = new Set();
 
@@ -397,12 +400,61 @@
     return true;
   }
 
+  // 업무 키가 없는 브라우저 자료를 읽을 때만 업무 사본을 꺼낸다.
+  function readTaskCopy(text) {
+    try {
+      const data = JSON.parse(text);
+      if (data?.v === 1 && Object.hasOwn(data, 'tasks')) return data;
+    } catch (e) { /* 읽을 수 없는 사본 */ }
+    return null;
+  }
+  function localTaskCopy() {
+    try { return readTaskCopy(localStorage.getItem(TASK_COPY_KEY)); } catch (e) { return null; }
+  }
+  function rememberTasks(s, raw) {
+    try {
+      if (localStorage.getItem(KEY) !== raw) return;
+      localStorage.setItem(TASK_COPY_KEY, JSON.stringify({ v: 1, tasks: s.tasks, features: { tasks: s.features.tasks } }));
+    } catch (e) {
+      // 사본이 꽉 찼다면 본 자료는 두고 예전 업무가 되살아나지 않게 사본만 지운다.
+      try { if (localStorage.getItem(KEY) === raw) localStorage.removeItem(TASK_COPY_KEY); } catch (err) { /* 저장 공간에 접근할 수 없음 */ }
+    }
+  }
+  function writeState(s) {
+    const raw = JSON.stringify(s);
+    localStorage.setItem(KEY, raw);
+    rememberTasks(s, raw);
+  }
+  function repairLegacy(raw, next, copy) {
+    next.tasks = taskItems(copy.tasks);
+    const enabled = copy.features?.tasks;
+    if (typeof enabled === 'boolean') next.features.tasks = enabled;
+    else delete next.features.tasks;
+    try {
+      // 다른 탭이 그사이 저장했다면 이번 사본으로 덮지 않는다.
+      if (localStorage.getItem(KEY) !== raw) return false;
+      writeState(next);
+      canSave = true;
+    } catch (e) {
+      canSave = false;
+    }
+    return true;
+  }
+
   function load() {
     let raw = null;
     try { raw = localStorage.getItem(KEY); } catch (e) { canSave = false; }
     if (raw !== null) {
-      try { state = normalize(JSON.parse(raw)); } catch (e) { state = null; }
-      if (!state) {
+      let data;
+      try { data = JSON.parse(raw); state = normalize(data); } catch (e) { state = null; }
+      if (state) {
+        if (Object.hasOwn(data, 'tasks')) rememberTasks(state, raw);
+        else {
+          const copy = localTaskCopy();
+          recoveredLegacyTasks = !!copy && repairLegacy(raw, state, copy);
+          if (recoveredLegacyTasks && !canSave) dirty = true;
+        }
+      } else {
         const copies = unreadableCopies();
         const existing = copies.find(({ key }) => unreadableText(key) === raw);
         let at = Date.now();
@@ -422,21 +474,23 @@
     const wasSaving = canSave;
     try {
       preserveUnreadable();
-      localStorage.setItem(KEY, JSON.stringify(state));
+      writeState(state);
       canSave = true;
       dirty = false;
       unsavedEdits = false;
+      unsavedTasks = false;
     } catch (e) {
       canSave = false;
     }
     if (canSave !== wasSaving) emit('storage-status');
   }
   /** 바꾼 뒤 부른다: 저장을 예약하고 화면에 알린다. */
-  function save() {
+  function save(feature) {
     state.meta.updatedAt = Date.now();
     state.meta.edited = true;
     dirty = true;
-    unsavedEdits = true;
+    if (feature === 'tasks') unsavedTasks = true;
+    else unsavedEdits = true;
     clearTimeout(timer);
     timer = setTimeout(writeNow, 200);
     emit('edit');
@@ -447,16 +501,18 @@
     else previous();
   });
 
-  function acceptExternal(next) {
-    const discardedEdits = unsavedEdits;
+  function acceptExternal({ next, legacy, retry }) {
+    const discardedEdits = unsavedEdits || (unsavedTasks && !legacy);
     clearTimeout(timer);
     timer = 0;
     pendingExternal = null;
-    dirty = false;
+    dirty = retry;
     unsavedEdits = false;
+    unsavedTasks = retry && unsavedTasks;
     state = next;
     emit('external');
-    if (discardedEdits) emit('external-discarded');
+    if (legacy) emit(discardedEdits ? 'external-legacy-discarded' : 'external-legacy');
+    else if (discardedEdits) emit('external-discarded');
   }
   function applyPendingExternal() {
     if (pendingExternal && !document.querySelector('dialog[open]')) acceptExternal(pendingExternal);
@@ -472,14 +528,26 @@
       emit('storage-status');
       return;
     }
-    if (e.key !== KEY || !e.newValue) return;
+    if (e.key !== KEY || !e.newValue || !state) return;
     try {
-      const next = normalize(JSON.parse(e.newValue));
+      const data = JSON.parse(e.newValue);
+      const next = normalize(data);
       if (!next) return;
+      let legacy = false;
+      if (Object.hasOwn(data, 'tasks')) rememberTasks(next, e.newValue);
+      else {
+        let copy = readTaskCopy(e.oldValue) || localTaskCopy();
+        if (unsavedTasks || (!copy && (state.tasks.length || Object.hasOwn(state.features, 'tasks')))) copy = state;
+        if (copy) {
+          if (!repairLegacy(e.newValue, next, copy)) return;
+          legacy = true;
+        }
+      }
+      const change = { next, legacy, retry: legacy && !canSave };
       if (document.querySelector('dialog[open]')) {
-        pendingExternal = next;
+        pendingExternal = change;
         emit('external-pending', next);
-      } else acceptExternal(next);
+      } else acceptExternal(change);
     } catch (err) { /* 무시 */ }
   });
 
@@ -547,7 +615,7 @@
       oldCopy = localStorage.getItem(BEFORE_KEY);
       localStorage.setItem(BEFORE_KEY, JSON.stringify({ id: replacement.meta.replaceId, at: Date.now(), reason, data: state }));
       savedCopy = true;
-      localStorage.setItem(KEY, JSON.stringify(replacement));
+      writeState(replacement);
     } catch (e) {
       // 본 자료를 바꾸지 못했다면 이전 되돌리기 사본을 유지한다
       if (savedCopy) {
@@ -562,6 +630,7 @@
     timer = 0;
     dirty = false;
     unsavedEdits = false;
+    unsavedTasks = false;
     canSave = true;
     state = replacement;
     previous();
@@ -587,6 +656,7 @@
       next.timetable.days.forEach((d) => { next.timetable.grid[d] = next.timetable.periods.map(() => ''); });
     }
     if (keep.links) next.links = CD.clone(prev.links);
+    if (keep.tasks) next.tasks = CD.clone(prev.tasks.filter((task) => !task.doneAt));
     if (keep.roles) next.roles.list = prev.roles.list.map((r) => ({ id: CD.uid(), name: r.name, sids: [] }));
     if (keep.games) next.games = CD.clone(prev.games);
     next.prefs = CD.clone(prev.prefs);
@@ -636,6 +706,7 @@
     get state() { return state; },
     get canSave() { return canSave; },
     get recoveredUnreadable() { return !!recovery; },
+    get recoveredLegacyTasks() { return recoveredLegacyTasks; },
     get hasPendingExternal() { return !!pendingExternal; },
     load,
     save,

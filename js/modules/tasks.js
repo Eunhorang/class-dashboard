@@ -12,6 +12,7 @@
   const addSelector = '.task-add';
   const homeSelector = '.today-tasks .text-btn';
   const historySelector = '.task-history summary';
+  const historyDays = 90;
   const big = () => document.body.classList.contains('big');
   let historyOpen = false;
 
@@ -34,8 +35,29 @@
     return D.iso(date);
   }
 
+  function dueAfter(repeat, date) {
+    const from = store.taskDate(D.addDays(date, 1));
+    return from ? store.taskDate(dueOnOrAfter(repeat, from)) : '';
+  }
+
+  // 오늘 마감인 회차는 밀린 횟수에 넣지 않는다.
+  function overdueCount(repeat, due, today) {
+    if (repeat.kind === 'weekly') {
+      const days = D.daysFrom(today, due);
+      const weekday = D.WEEK.indexOf(D.weekday(due));
+      const weeks = Math.floor(days / 7) * repeat.days.length;
+      const rest = repeat.days.filter((day) => (D.WEEK.indexOf(day) - weekday + 7) % 7 < days % 7);
+      return weeks + rest.length;
+    }
+    const first = D.parse(due);
+    const now = D.parse(today);
+    const months = (now.getFullYear() - first.getFullYear()) * 12 + now.getMonth() - first.getMonth();
+    const thisMonth = dueOnOrAfter(repeat, today.slice(0, 8) + '01');
+    return months + Number(thisMonth < today);
+  }
+
   function save(focusAt) {
-    store.save();
+    store.save('tasks');
     CD.refresh();
     const focus = () => {
       const target = document.querySelector(focusAt) || document.querySelector(addSelector + ', ' + homeSelector);
@@ -65,7 +87,46 @@
   function edit(task) {
     if (big()) return;
     const s = store.state;
-    const repeat = task && task.repeat;
+    const repeat = task?.repeat;
+    const extra = [];
+    if (task) extra.push({ label: '지우기', danger: true, fn: () => remove(task, true) });
+    if (repeat && task.due < D.iso()) {
+      extra.push({ label: '오늘 뒤 회차로 건너뛰기', onSubmit: (v) => submitTask(v, true) });
+    }
+
+    function submitTask(v, skip = false) {
+      const due = store.taskDate(v.due);
+      if (v.due && !due) return '마감일을 확인해 주세요.';
+      const rule = store.taskRepeat({ kind: v.repeat, days: v.taskWeekdays, day: v.monthDay });
+      if (v.repeat === 'weekly' && !rule) return '반복할 요일을 하나 이상 골라 주세요.';
+      if (v.repeat === 'monthly' && !rule) return '반복할 날짜를 1일부터 31일 사이에서 골라 주세요.';
+      if (skip && !rule) return '반복할 요일이나 날짜를 먼저 골라 주세요.';
+      const today = D.iso();
+      let date = due;
+      if (rule) date = skip ? dueAfter(rule, today) : store.taskDate(dueOnOrAfter(rule, due || today));
+      if (rule && !date) return '반복할 날짜를 확인해 주세요.';
+      if (big() || s !== store.state) return false;
+      const next = { id: task?.id || CD.uid(), title: v.title.slice(0, 80), due: date, category: v.category, memo: v.memo.slice(0, 200), repeat: rule, doneAt: 0 };
+      if (task) {
+        const at = s.tasks.indexOf(task);
+        if (at < 0) return false;
+        s.tasks[at] = next;
+      } else s.tasks.push(next);
+      const focusAt = editSelector(next.id);
+      save(focusAt);
+      if (skip) {
+        document.getElementById('formDlg').addEventListener('close', () => {
+          if (big() || s !== store.state) return;
+          undoToast('다음 마감을 ' + D.longDate(date) + '로 옮겼어요.', s, () => {
+            const at = s.tasks.indexOf(next);
+            if (at < 0) return false;
+            s.tasks[at] = task;
+            return true;
+          }, focusAt, true);
+        }, { once: true });
+      }
+    }
+
     CD.ui.form({
       title: task ? '할 일 고치기' : '할 일 더하기',
       submit: task ? '저장' : '더하기',
@@ -80,29 +141,13 @@
         ] },
         { name: 'taskWeekdays', label: '반복할 요일', type: 'checks', value: repeat?.days, wide: true, showWhen: { name: 'repeat', value: 'weekly' },
           options: store.TASK_WEEKDAYS.map((day) => ({ value: day, label: day })),
-          hint: '마감일에 적은 날부터 골라 둔 요일을 찾아요. 비워 두면 오늘부터 찾아요.' },
+          hint: '마감일부터 가장 가까운 고른 요일이 첫 마감이에요. 마감일을 비우면 오늘부터 따져요.' },
         { name: 'monthDay', label: '반복할 날짜', type: 'number', value: repeat?.day, min: 1, max: 31, step: 1, wide: true, showWhen: { name: 'repeat', value: 'monthly' },
-          hint: '마감일에 적은 날부터 첫 회차를 잡아요. 비워 두면 오늘부터 잡아요. 그 달에 없는 날짜는 말일로 잡아요.' },
+          hint: '마감일(비우면 오늘)부터 첫 회차를 정해요. 31일처럼 그 달에 없는 날은 말일이 마감이에요.' },
         { name: 'memo', label: '메모', value: task?.memo, maxlength: 200, wide: true },
       ],
-      extra: task ? [{ label: '지우기', danger: true, fn: () => remove(task, true) }] : [],
-      onSubmit(v) {
-        const due = store.taskDate(v.due);
-        if (v.due && !due) return '마감일을 확인해 주세요.';
-        const repeat = store.taskRepeat({ kind: v.repeat, days: v.taskWeekdays, day: v.monthDay });
-        if (v.repeat === 'weekly' && !repeat) return '반복할 요일을 하나 이상 골라 주세요.';
-        if (v.repeat === 'monthly' && !repeat) return '반복할 날짜를 1일부터 31일 사이에서 골라 주세요.';
-        const date = repeat ? store.taskDate(dueOnOrAfter(repeat, due || D.iso())) : due;
-        if (repeat && !date) return '반복할 날짜를 확인해 주세요.';
-        if (big() || s !== store.state) return false;
-        const next = { id: task?.id || CD.uid(), title: v.title.slice(0, 80), due: date, category: v.category, memo: v.memo.slice(0, 200), repeat, doneAt: 0 };
-        if (task) {
-          const at = s.tasks.indexOf(task);
-          if (at < 0) return false;
-          s.tasks[at] = next;
-        } else s.tasks.push(next);
-        save(editSelector(next.id));
-      },
+      extra,
+      onSubmit: submitTask,
     });
   }
 
@@ -117,8 +162,7 @@
     const checks = Array.from(button.closest(inHome ? '.today-tasks' : '.view-tasks').querySelectorAll('[data-task-check]'));
     const pos = checks.indexOf(button);
     const adjacent = checks[pos + 1] || checks[pos - 1];
-    const from = task.repeat && store.taskDate(D.addDays(task.due, 1));
-    const due = from && store.taskDate(dueOnOrAfter(task.repeat, from));
+    const due = task.repeat ? dueAfter(task.repeat, task.due) : '';
     const upcoming = due ? { ...task, due } : null;
     const done = { ...task, id: upcoming ? CD.uid() : task.id, doneAt: Date.now() };
     list[at] = upcoming || done;
@@ -127,7 +171,11 @@
     if (adjacent) focusAt = checkSelector(adjacent.dataset.taskCheck);
     else if (!inHome && upcoming) focusAt = checkSelector(upcoming.id);
     save(focusAt);
-    undoToast(upcoming ? '할 일을 끝냈어요. 다음 마감은 ' + D.longDate(due) + '이에요.' : '할 일을 끝냈어요.', s, () => {
+    const today = D.iso();
+    let message = '할 일을 끝냈어요.';
+    if (due && due < today) message += ' 밀린 회차가 ' + overdueCount(task.repeat, due, today) + '번 남았어요.';
+    else if (due) message += ' 다음 마감은 ' + D.longDate(due) + '이에요.';
+    undoToast(message, s, () => {
       const current = list.indexOf(upcoming || done);
       const history = list.indexOf(done);
       if (current < 0 || history < 0) return false;
@@ -167,6 +215,22 @@
     }, task.doneAt ? historySelector : editSelector(task.id), focusAction);
   }
 
+  function removeOld(records, e) {
+    if (big() || store.hasPendingExternal) return;
+    const s = store.state;
+    const requested = new Set(records);
+    const removed = s.tasks.filter((task) => requested.has(task));
+    if (!removed.length) return;
+    s.tasks = s.tasks.filter((task) => !requested.has(task));
+    save(historySelector);
+    undoToast(historyDays + '일 지난 기록 ' + removed.length + '개를 지웠어요.', s, () => {
+      const ids = new Set(s.tasks.map((task) => task.id));
+      if (removed.some((task) => ids.has(task.id))) return false;
+      s.tasks = s.tasks.concat(removed);
+      return true;
+    }, historySelector, e.detail === 0);
+  }
+
   const byDue = (a, b) => {
     if (!a.due || !b.due) return Number(!a.due) - Number(!b.due);
     return a.due.localeCompare(b.due);
@@ -186,7 +250,7 @@
     return h('ul', { class: 'task-list ruled', role: 'list' }, list.map((task) => {
       const check = h('button', {
         type: 'button', class: 'icon-btn task-check', data: { taskCheck: task.id },
-        aria: { pressed: 'false', label: task.title + ' 끝내기' },
+        aria: { label: task.title + ' 끝내기' },
         on: { click: (e) => complete(task, e) },
       }, h('span', { class: 'task-box', aria: { hidden: 'true' } }));
       const date = task.due ? h('span', { class: 'task-date num' }, h('b', { text: D.dday(task.due) }),
@@ -198,11 +262,15 @@
     }));
   }
 
-  function history(list) {
+  function history(list, today) {
+    const cutoff = D.addDays(today, -historyDays);
+    const old = list.filter((task) => D.iso(new Date(task.doneAt)) <= cutoff);
     const details = h('details', { class: 'section task-history', open: historyOpen },
       h('summary', null, CD.icon('down'), h('span', { class: 'num', text: '끝낸 일 ' + list.length + '개' })),
-      h('p', { class: 'task-history-note help small', text: '‘지우기’로 끝낸 일을 정리해요.' +
-        (list.some((task) => task.repeat) ? ' 반복 업무의 지난 회차는 한 번만 하는 일로 되살려요.' : '') }));
+      h('div', { class: 'task-history-tools row-btns' },
+        h('p', { class: 'help small', text: '‘지우기’로 끝낸 일을 정리해요.' +
+          (list.some((task) => task.repeat) ? ' 반복 업무의 지난 회차는 한 번만 하는 일로 되살려요.' : '') }),
+        CD.ui.btn(historyDays + '일 지난 끝낸 일 지우기', (e) => removeOld(old, e), 'quiet sm', { disabled: !old.length })));
     details.append(h('ul', { class: 'task-list task-history-list ruled', role: 'list' }, list.map((task) => {
       const day = D.iso(new Date(task.doneAt));
       return h('li', null, CD.icon('check', 'task-done-mark'),
@@ -238,8 +306,8 @@
     const sections = groups.map((list, i) => list.length ? h('section', { class: 'section' }, h('h2', { text: headings[i] }), activeRows(list)) : null);
     const add = CD.ui.btn('할 일 더하기', () => edit(null), 'primary task-add');
     root.append(CD.ui.page(title, [add],
-      sections.some(Boolean) ? sections : CD.ui.empty('남은 할 일이 없어요', '할 일을 더해서 마감일이나 반복할 날을 적어 보세요.'),
-      done.length ? history(done) : null));
+      sections.some(Boolean) ? sections : CD.ui.empty('남은 할 일이 없어요', '‘할 일 더하기’로 마감일이나 반복할 날을 적어 보세요.'),
+      done.length ? history(done, today) : null));
   }
 
   function renderToday(s, today) {
@@ -249,7 +317,7 @@
     return h('section', { class: 'section today-tasks teacher-only' },
       h('div', { class: 'section-head' }, h('h2', { text: '오늘까지 할 업무' }), h('a', { class: 'text-btn', href: '#/tasks', text: '전체 보기' })),
       list.length ? activeRows(list.slice(0, limit), true) : h('p', { class: 'ruled help small task-home-empty', text: '밀린 일과 오늘 마감인 일이 없어요.' }),
-      list.length > limit ? h('p', { class: 'help small task-home-more num', text: '그 밖에 ' + (list.length - limit) + '개' }) : null);
+      list.length > limit ? h('p', { class: 'help small task-home-more num', text: '그 밖에 ' + (list.length - limit) + '개가 더 있어요.' }) : null);
   }
 
   CD.tasksToday = renderToday;

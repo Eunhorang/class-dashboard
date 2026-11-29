@@ -191,7 +191,7 @@
     const praise = CD.praiseBar ? CD.praiseBar() : null;
     if (praise) right.append(h('section', { class: 'section praise-section' }, praise));
 
-    const tasks = CD.tasksToday(s, today);
+    const tasks = CD.tasksToday ? CD.tasksToday(s, today) : null;
     if (tasks) right.append(tasks);
 
     // 다가오는 행사

@@ -268,7 +268,7 @@ button.task-line:hover { background: var(--paper-2); }
 .task-history summary { display: flex; align-items: center; gap: 0.4rem; min-height: 2.75rem; list-style: none; font-size: 1.1rem; font-weight: 800; cursor: pointer; }
 .task-history summary::-webkit-details-marker { display: none; }
 .task-history[open] summary .i { transform: rotate(180deg); }
-.task-history-note { padding-bottom: 0.6rem; }
+.task-history-tools { justify-content: space-between; padding-bottom: 0.6rem; }
 .task-history-list > li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 0.45rem 0.75rem; padding: 0.65rem 0.35rem; }
 .task-done-mark { color: var(--stamp); }
 .task-history-dates { display: flex; gap: 0.2rem 0.75rem; flex-wrap: wrap; }
@@ -830,6 +830,7 @@ dialog { color: var(--ink); }
 .toast { position: fixed; inset: auto auto 1.5rem 50%; margin: 0; display: flex; align-items: center; gap: 1rem; max-width: calc(100vw - 2rem); width: max-content; height: auto; overflow: visible; padding: 0.75rem 0.85rem 0.75rem 1.15rem; border: 0; border-radius: 8px; background: var(--ink); color: #fff; font-size: 1rem; font-weight: 600; box-shadow: 0 0.7rem 1.8rem rgba(16, 19, 23, 0.32); transform: translate(-50%, 0.75rem); opacity: 0; pointer-events: none; transition: opacity 0.2s ease, transform 0.28s var(--ease-out); z-index: 60; }
 .toast.show { opacity: 1; transform: translate(-50%, 0); pointer-events: auto; }
 .toast button { appearance: none; padding: 0.35rem 0.4rem; border: 0; background: none; color: #fff; font: inherit; font-weight: 800; text-decoration: underline; text-underline-offset: 0.2em; cursor: pointer; }
+.toast.teacher-only button { white-space: nowrap; }
 .noscript { padding: 2rem; text-align: center; font-size: 1.2rem; }
 
 /* ---------- 명단 인쇄 (학생 명단 → 명단 인쇄) ----------

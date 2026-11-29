@@ -179,7 +179,7 @@
     const started = store.startNewYear({
       title: v.title.slice(0, 40), year: v.year.slice(0, 20),
       timetable: v.keep.includes('timetable') || v.keep.includes('subjects'), timetableSubjects: v.keep.includes('subjects'),
-      links: v.keep.includes('links'), roles: v.keep.includes('roles'), games: v.keep.includes('games'),
+      links: v.keep.includes('links'), roles: v.keep.includes('roles'), games: v.keep.includes('games'), tasks: v.keep.includes('tasks'),
     });
     if (!started) { replaceFailed(); return; }
     CD.ui.toast('새 학년도를 시작했어요. 학생 명단부터 넣어 주세요.');
@@ -201,7 +201,8 @@
           { value: 'links', label: '학습 사이트' },
           { value: 'roles', label: '1인1역 역할 이름' },
           { value: 'games', label: '게임 문제' },
-        ] },
+          { value: 'tasks', label: '업무 할 일' },
+        ], hint: '업무 할 일은 아직 끝내지 않은 것만 옮겨요.' },
       ],
       onSubmit(v) { queueMicrotask(() => startNewYear(v)); },
     });
@@ -251,7 +252,7 @@
       h('p', { class: 'help small', style: { 'margin-bottom': '0.6rem' }, text: '끈 기능은 목차와 오늘 화면에서 사라져요. 다시 켜면 적어 둔 자료가 그대로 나와요.' }),
       h('ul', { class: 'feature-list' }, CD.modules.list().filter((m) => !m.always && !m.bottom && !m.hidden).map((m) => {
         const key = m.feature || m.id;
-        const input = h('input', { type: 'checkbox', checked: store.isOn(key), on: { change: (e) => { s.features[key] = e.target.checked; store.save(); } } });
+        const input = h('input', { type: 'checkbox', checked: store.isOn(key), on: { change: (e) => { s.features[key] = e.target.checked; store.save(key); } } });
         return h('li', null,
           h('span', null, h('b', { text: m.title }), h('span', { class: 'fd', text: FEATURE_INFO[key] || '' })),
           h('label', { class: 'switch', aria: { label: m.title + ' 켜기' } }, input, h('span', { class: 'track' })));

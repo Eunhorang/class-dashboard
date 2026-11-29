@@ -111,6 +111,7 @@
    * CD.form({ title, submit: '저장', fields: [{ name, label, type, value, required, options, placeholder, hint, min, max, step }], onSubmit(values) → false면 닫지 않음, extra: [{ label, danger, fn }] })
    * type: text | textarea | date | time | number | select | seg | checks | lines(줄마다 하나)
    * showWhen: { name, value }로 다른 고르기 상자의 값에 따라 칸을 보여 준다.
+   * extra의 onSubmit은 그 단추를 누를 때 입력을 검사하고 값을 넘겨준다.
    */
   function form(o) {
     const dlg = document.getElementById('formDlg');
@@ -170,7 +171,15 @@
       update();
     }
     const err = h('p', { class: 'form-error', role: 'alert', hidden: true });
-    const extras = (o.extra || []).map((x) => h('button', { type: 'button', class: 'btn' + (x.danger ? ' danger' : ''), text: x.label, data: { formWrite: '' }, on: { click: () => { dlg.close(); x.fn(); } } }));
+    let onSubmit = o.onSubmit;
+    const extras = (o.extra || []).map((x) => h('button', {
+      type: 'button', class: 'btn' + (x.danger ? ' danger' : ''), text: x.label, data: { formWrite: '' },
+      on: { click() {
+        if (!x.onSubmit) { dlg.close(); x.fn(); return; }
+        onSubmit = x.onSubmit;
+        try { f.requestSubmit(); } finally { onSubmit = o.onSubmit; }
+      } },
+    }));
     const actions = h('div', { class: 'row-btns end' },
       extras.length ? h('span', { class: 'push-left' }, extras) : null,
       h('button', { type: 'button', class: 'btn', text: '취소', on: { click: () => dlg.close() } }),
@@ -198,7 +207,7 @@
         }
         values[name] = v;
       }
-      const r = o.onSubmit ? o.onSubmit(values) : true;
+      const r = onSubmit ? onSubmit(values) : true;
       if (typeof r === 'string') { err.textContent = r; err.hidden = false; return; }
       if (r !== false) dlg.close();
     });

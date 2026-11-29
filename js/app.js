@@ -21,6 +21,7 @@
   // 목차 묶음: 같은 묶음끼리 붙이고 묶음 사이에 틈을 둔다
   const GROUPS = ['day', 'check', 'manage', 'play'];
   const DAILY_BADGES = new Set(['attendance', 'reading', 'roles']);
+  const LEGACY_TAB_NOTICE = '다른 탭이 옛 판이에요. 그 탭을 새로 고쳐 주세요.';
   const mobile = matchMedia('(max-width: 860px)');
 
   let current = null;
@@ -234,10 +235,13 @@
       if (why === 'external' || why === 'replace') render();
       if (why === 'edit') { renderNav(); renderSampleBar(); }
       if (why === 'external-discarded') CD.ui.toast('다른 탭의 자료를 반영하면서 이 탭에서 바꾼 내용 일부를 저장하지 못했어요.');
+      if (why === 'external-legacy') CD.ui.toast(LEGACY_TAB_NOTICE, { teacherOnly: true });
+      if (why === 'external-legacy-discarded') CD.ui.toast(LEGACY_TAB_NOTICE + ' 이 탭에서 바꾼 내용 일부를 저장하지 못했어요.', { teacherOnly: true });
     });
 
     window.addEventListener('hashchange', render);
     render();
+    if (store.recoveredLegacyTasks) CD.ui.toast(LEGACY_TAB_NOTICE, { teacherOnly: true });
 
     // 10초마다 시계와 지금 교시를 고친다
     let day = CD.date.iso();
