@@ -33,7 +33,7 @@
     students: '모든 체크가 함께 쓰는 명단',
     budget: '받은 돈과 쓴 돈 장부',
     tasks: '교사 업무의 마감일과 반복할 날 정하기',
-    events: '학교·학급 행사와 D-day',
+    events: '학교·학급 행사와 D-day, 구글 시트의 학교 일정',
     links: '자주 여는 학습 사이트',
     games: '초성 퀴즈, OX 퀴즈, 스피드 퀴즈, 가위바위보, 빙고 등 게임 아홉 가지',
     pick: '돌림판, 순서 정하기, 모둠 나누기',
@@ -232,7 +232,7 @@
       h('h2', { text: '자료가 저장되는 곳' }),
       h('div', { class: 'ruled', style: { 'padding-top': '0.8rem', display: 'grid', gap: '0.5rem' } },
         h('p', { class: 'help', text: '입력한 내용은 이 컴퓨터의 브라우저에만 저장되고 밖으로 나가지 않아요. 학생 이름, 출결, 관찰 기록, 평가 결과를 포함한 어떤 자료도 인터넷으로 보내지 않아요.' }),
-        h('p', { class: 'help small', text: '브라우저가 다른 곳으로 자료를 보내지 못하게 막아 두었어요. 열어 둔 곳은 급식과 학사일정을 받는 나이스 교육정보 개방 포털 한 곳이에요. 학교를 고른 뒤에만 학교 코드와 날짜를 보내요. 자료가 이 컴퓨터를 떠나는 때는 직접 백업 파일이나 CSV 파일로 저장하거나 인쇄할 때뿐이에요.' })));
+        h('p', { class: 'help small', text: '브라우저가 다른 곳으로 자료를 보내지 못하게 막아 두었어요. 열어 둔 곳은 두 곳이에요. 나이스 교육정보 개방 포털에는 급식과 학사일정을 받으려고 학교를 고른 뒤에만 학교 코드와 날짜를 보내요. 구글 시트는 학교 일정 주소를 넣은 뒤에만 그 시트를 읽어 오고 시트에는 아무것도 쓰지 않아요. 자료가 이 컴퓨터를 떠나는 때는 직접 백업 파일이나 CSV 파일로 저장하거나 인쇄할 때뿐이에요.' })));
 
     // 급식과 학사일정 (나이스)
     const ne = s.neis;
@@ -246,6 +246,21 @@
           CD.ui.btn(ne.code ? '학교 바꾸기' : '학교 고르기', () => CD.neisPickSchool(), ne.code ? '' : 'primary'),
           CD.ui.btn(ne.key ? '인증키 바꾸기' : '인증키 넣기', () => CD.neisEditKey(), 'quiet'),
           ne.code ? CD.ui.btn('그만 받기', () => CD.neisForget(), 'quiet') : null)));
+
+    // 학교 일정 (구글 시트)
+    const ss = CD.schoolSheet;
+    const sst = ss ? ss.status() : null;
+    const sheet = ss ? h('section', { class: 'section' },
+      h('h2', { text: '학교 일정 (구글 시트)' }),
+      h('div', { class: 'ruled', style: { 'padding-top': '0.8rem', display: 'grid', gap: '0.7rem' } },
+        h('p', { class: 'help', text: sst.url
+          ? '연결한 구글 시트에서 학교 일정을 읽어 행사 목록과 오늘 화면에 함께 보여 줘요. 세 시간마다 저절로 다시 받아요.'
+          : '학교 일정을 적는 구글 시트 주소를 넣으면 주간·월중 일정을 읽어 학교 행사로 보여 줘요. 시트에는 아무것도 쓰지 않아요.' }),
+        sst.error ? h('p', { class: 'help small', text: sst.error }) : null,
+        h('div', { class: 'row-btns' },
+          CD.ui.btn(sst.url ? '주소 바꾸기' : '구글 시트 연결', ss.connect, sst.url ? '' : 'primary'),
+          sst.url ? CD.ui.btn(sst.busy ? '받는 중…' : '지금 동기화', ss.syncNow, 'quiet', sst.busy ? { disabled: true } : null) : null,
+          sst.url ? CD.ui.btn('연결 끊기', ss.forget, 'quiet') : null))) : null;
 
     const features = h('section', { class: 'section' },
       h('h2', { text: '쓰는 기능' }),
@@ -299,7 +314,7 @@
         h('p', { class: 'help', text: '로그인도 서버도 없어요. 학생 이름과 기록은 어디에도 보내지 않고 방문 기록도 모으지 않아요. 뽑기와 게임의 무작위는 브라우저의 암호용 난수로 정해요.' }),
         h('p', { class: 'help' }, h('a', { href: 'https://github.com/Eunhorang/class-dashboard', target: '_blank', rel: 'noopener', text: 'GitHub에서 소스 보기' }), ' · ', h('a', { href: 'https://eunhorang.github.io/bingle-wheel/', target: '_blank', rel: 'noopener', text: '빙글빙글 돌림판' }))));
 
-    root.append(CD.ui.page('설정', [], h('div', { class: 'settings' }, local, profile, features, neis, sound, backup, year2, about)));
+    root.append(CD.ui.page('설정', [], h('div', { class: 'settings' }, local, profile, features, neis, sheet, sound, backup, year2, about)));
   }
 
   CD.modules.register({ id: 'settings', title: '설정', group: 'manage', order: 999, always: true, bottom: true, render, leave() { updateBackupStatus = null; updatePrevious = null; } });

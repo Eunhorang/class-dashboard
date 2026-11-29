@@ -14,15 +14,15 @@
  * - 글꼴 조각(.woff2): 바뀌지 않으므로 한 번 받은 것을 계속 쓴다.
  * - 그 밖의 파일(아이콘, manifest): 저장해 둔 것을 바로 쓰고 뒤에서 새로 받아 둔다.
  */
-const VERSION = '2b84aecaf7';
+const VERSION = 'aff95caf44';
 const CACHE = 'class-dashboard-' + VERSION;
 const FONT_CACHE = 'class-dashboard-fonts-v1';
 // 이 목록은 tools/build.mjs가 채운다
 const ASSETS = [
   './index.html',
   './fonts/pretendard/pretendard.css?v=b8f1107f94',
-  './css/style.css?v=59565fa7cb',
-  './js/app.bundle.js?v=02f91f046a',
+  './css/style.css?v=9b8d95cbc6',
+  './js/app.bundle.js?v=36161d6291',
   './manifest.webmanifest',
   './icons/icon.svg',
   './icons/icon-192.png',

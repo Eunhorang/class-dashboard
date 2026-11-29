@@ -67,6 +67,8 @@
       qr: { recent: [] },
       // 나이스 교육정보 개방 포털: 교육청 코드, 학교 코드, 학교 이름, 인증키(선택)
       neis: { office: '', code: '', name: '', key: '' },
+      // 학교 일정 구글 시트: 시트 주소와 숨길 구분. 받은 일정은 school-sheet.js가 따로 담는다
+      schoolSheet: { url: '', off: ['유치원'] },
       // 칭찬 온도계: 반 전체가 모으는 도장. log는 이번 목표의 도장들, rounds는 지난 목표
       praise: { goal: 30, reward: '', count: 0, log: [], rounds: [], reasons: ['정리 정돈', '조용히 이동', '모둠 협동', '인사 잘하기', '급식 예절', '친구 돕기'] },
       // 알림장에 자주 쓰는 문장
@@ -330,6 +332,12 @@
     s.qr = { recent: arr(obj(raw.qr).recent).map((x) => ({ text: String((x && x.text) || '').slice(0, 1000), title: str(x && x.title, 40), at: Number(x && x.at) || Date.now() })).filter((x) => x.text).slice(0, 8) };
     const ne = obj(raw.neis);
     s.neis = { office: str(ne.office, 4).replace(/[^A-Z0-9]/g, ''), code: str(ne.code, 12).replace(/\D/g, ''), name: str(ne.name, 40), key: str(ne.key, 64).replace(/[^A-Za-z0-9]/g, '') };
+    const sh = obj(raw.schoolSheet);
+    const shUrl = typeof sh.url === 'string' ? sh.url.trim().slice(0, 600) : '';
+    s.schoolSheet = {
+      url: /^https:\/\/docs\.google\.com\/spreadsheets\/\S+$/.test(shUrl) ? shUrl : '',
+      off: Array.isArray(sh.off) ? sh.off.map((t) => str(t, 20)).filter(Boolean).slice(0, 20) : s.schoolSheet.off,
+    };
     const pr = obj(raw.praise);
     s.praise = {
       goal: CD.clamp(Math.round(Number(pr.goal) || 30), 1, 999),
@@ -661,6 +669,7 @@
     if (keep.games) next.games = CD.clone(prev.games);
     next.prefs = CD.clone(prev.prefs);
     next.neis = CD.clone(prev.neis);
+    next.schoolSheet = CD.clone(prev.schoolSheet);
     next.noticePhrases = prev.noticePhrases.slice();
     next.praise.reasons = prev.praise.reasons.slice();
     next.quiet = CD.clone(prev.quiet);
@@ -673,6 +682,7 @@
   function clearSample() {
     const next = blank();
     next.features = CD.clone(state.features);
+    next.schoolSheet = CD.clone(state.schoolSheet);
     return replace(next, 'sample');
   }
 

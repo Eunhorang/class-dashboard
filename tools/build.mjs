@@ -26,6 +26,7 @@ const SOURCES = [
   'js/core/ui.js',
   'js/core/backup.js',
   'js/core/qrcode.js',
+  'js/core/school-sheet.js',
   'js/app.js',
   'js/modules/home.js',
   'js/modules/timetable.js',

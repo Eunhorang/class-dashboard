@@ -196,20 +196,29 @@
 
     // 다가오는 행사
     if (store.isOn('events')) {
-      // 나이스 학사일정도 함께(교사가 같은 날 같은 이름으로 넣은 행사는 하나만)
+      // 구글 시트의 학교 일정과 나이스 학사일정도 함께(같은 날 같은 이름이면 하나만: 교사가 넣은 것 > 시트 > 나이스)
+      const ss = CD.schoolSheet;
+      if (ss) ss.ensure();
+      const sheetItems = ss ? ss.items(s.events) : [];
+      const range = (x) => (x.end && x.end !== x.date ? ' (~' + D.shortDate(x.end, false) + ')' : '');
+      const sheet = sheetItems
+        .filter((x) => (x.end || x.date) >= today)
+        .map((x) => (x.date < today
+          ? { date: today, end: x.end, title: x.title, scope: 'school', now: true }
+          : { date: x.date, title: x.title + range(x), scope: 'school' }));
       const neis = CD.neis && CD.neis.on() ? CD.neis.schedule()
-        .filter((x) => !s.events.some((e) => e.date === x.date && e.title === x.name))
-        .map((x) => ({ date: x.date, title: x.name + (x.end && x.end !== x.date ? ' (~' + D.shortDate(x.end, false) + ')' : ''), scope: 'neis' })) : [];
-      const upcoming = s.events.concat(neis)
+        .filter((x) => !s.events.some((e) => ss ? ss.same(e, x) : e.date === x.date && e.title === x.name) && !sheetItems.some((y) => ss.same(y, x)))
+        .map((x) => ({ date: x.date, title: x.name + range(x), scope: 'neis' })) : [];
+      const upcoming = s.events.concat(sheet, neis)
         .filter((e) => { const n = D.daysFrom(e.date); return n != null && n >= 0 && n <= 60; })
-        .sort((a, b) => a.date.localeCompare(b.date))
+        .sort((a, b) => a.date.localeCompare(b.date) || (b.now ? 1 : 0) - (a.now ? 1 : 0))
         .slice(0, 5);
       const sec = h('section', { class: 'section' },
         h('div', { class: 'section-head' }, h('h2', { text: '다가오는 행사' }), h('a', { class: 'text-btn', href: '#/events', text: '행사 보기' })));
       if (upcoming.length) {
         sec.append(h('ul', { class: 'ev-list' }, upcoming.map((e) => h('li', null,
-          h('b', { text: D.dday(e.date) }),
-          h('span', { class: 'when', text: D.shortDate(e.date) }),
+          h('b', { text: e.now ? '진행 중' : D.dday(e.date) }),
+          h('span', { class: 'when', text: e.now ? '~' + D.shortDate(e.end) : D.shortDate(e.date) }),
           h('span', null, e.title, h('span', { class: 'scope', text: e.scope === 'class' ? '학급' : e.scope === 'neis' ? '학사' : '학교' }))))));
       } else {
         sec.append(CD.ui.empty('두 달 안에 잡힌 행사가 없어요'));
