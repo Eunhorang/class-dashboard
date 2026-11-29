@@ -2766,7 +2766,12 @@ try {
     const offs = list.filter((x) => x.kind === '휴업일').map((x) => [x.date, x.end || x.date]);
     const isOff = (d) => ['토', '일'].includes(D.weekday(d)) || offs.some(([a, b]) => d >= a && d <= b);
     const out = [];
-    const add = (x) => { if (out.length < 800 && !out.some((y) => same(x, y))) out.push(x); };
+    const seen = new Set();
+    // 같은 날 같은 이름이라도 세부가 다르면(학년별로 나눠 적은 일정) 따로 둔다
+    const add = (x) => {
+      const k = x.date + '|' + key(x.title) + '|' + key(x.memo);
+      if (out.length < 800 && !seen.has(k)) { seen.add(k); out.push(x); }
+    };
     for (const x of list) {
       if (x.rep) {
         let d = x.date > from ? x.date : from;
