@@ -127,6 +127,15 @@
     while (['토', '일'].includes(weekday(d))) d = addDays(d, 1);
     return d;
   }
+  /** 그달 달력에 놓이는 칸: 1일이 든 주의 일요일부터 말일이 든 주의 토요일까지 */
+  function monthGrid(isoStr) {
+    const d = parse(isoStr) || new Date();
+    const first = new Date(d.getFullYear(), d.getMonth(), 1);
+    const last = new Date(d.getFullYear(), d.getMonth() + 1, 0);
+    const start = new Date(first.getFullYear(), first.getMonth(), 1 - first.getDay());
+    const end = new Date(last.getFullYear(), last.getMonth(), last.getDate() + 6 - last.getDay());
+    return { first: iso(first), last: iso(last), start: iso(start), end: iso(end) };
+  }
   function minutes(hhmm) {
     const m = /^(\d{1,2}):(\d{2})$/.exec(String(hhmm || ''));
     return m ? Number(m[1]) * 60 + Number(m[2]) : null;
@@ -180,7 +189,7 @@
   CD.icon = icon;
   CD.rand = rand;
   CD.uid = uid;
-  CD.date = { WEEK, iso, parse, addDays, weekday, longDate, shortDate, daysFrom, dday, nextSchoolDay, minutes, clock, pad };
+  CD.date = { WEEK, iso, parse, addDays, weekday, longDate, shortDate, daysFrom, dday, nextSchoolDay, monthGrid, minutes, clock, pad };
   CD.won = won;
   CD.copyText = copyText;
   CD.download = download;

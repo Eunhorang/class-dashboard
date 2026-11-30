@@ -1,6 +1,6 @@
 /*
  * 급식과 학사일정 — 나이스 교육정보 개방 포털(open.neis.go.kr)에서 받아 온다
- * 학교를 고르면 이번 주 급식(중식)과 다가오는 학사일정을 받아 이 브라우저에 하루 동안 담아 둔다.
+ * 학교를 고르면 이번 주 급식(중식)과 학사일정(이번 달 달력 첫 칸부터 앞으로 8주까지)을 받아 이 브라우저에 하루 동안 담아 둔다.
  * 보내는 것은 교육청 코드, 학교 코드, 날짜, 교사가 넣은 인증키뿐이고 학생 자료는 보내지 않는다.
  * 인증키가 없으면 한 번에 다섯 줄까지만 받을 수 있어서 학사일정은 한 주씩 나눠 받는다.
  * CSP(index.html)는 이 주소 한 곳만 열어 둔다.
@@ -85,20 +85,22 @@
   async function loadSchedule() {
     const n = conf();
     const today = D.iso();
+    // 행사 달력이 이번 달을 다 채우도록 이번 달 달력 첫 칸(일요일)부터 받는다
+    const from = D.monthGrid(today).start;
     const end = D.addDays(today, DAYS_AHEAD);
     const rows = [];
     if (n.key) {
-      rows.push(...await call('SchoolSchedule', { ATPT_OFCDC_SC_CODE: n.office, SD_SCHUL_CODE: n.code, AA_FROM_YMD: ymd(today), AA_TO_YMD: ymd(end) }));
+      rows.push(...await call('SchoolSchedule', { ATPT_OFCDC_SC_CODE: n.office, SD_SCHUL_CODE: n.code, AA_FROM_YMD: ymd(from), AA_TO_YMD: ymd(end) }));
     } else {
       // 인증키가 없으면 다섯 줄까지라 한 주씩(월~금) 나눠 묻는다
-      for (let mon = monday(today); mon <= end; mon = D.addDays(mon, 7)) {
+      for (let mon = D.addDays(from, 1); mon <= end; mon = D.addDays(mon, 7)) {
         rows.push(...await call('SchoolSchedule', { ATPT_OFCDC_SC_CODE: n.office, SD_SCHUL_CODE: n.code, AA_FROM_YMD: ymd(mon), AA_TO_YMD: ymd(D.addDays(mon, 4)) }));
       }
     }
     const seen = new Set();
     const list = rows
       .map((r) => ({ date: fromYmd(String(r.AA_YMD)), name: String(r.EVENT_NM || '').trim(), off: r.SBTR_DD_SC_NM === '휴업일' }))
-      .filter((x) => x.name && x.date >= today && x.name !== '토요휴업일' && !['토', '일'].includes(D.weekday(x.date)))
+      .filter((x) => x.name && x.date >= from && x.name !== '토요휴업일' && !['토', '일'].includes(D.weekday(x.date)))
       .filter((x) => { const k = x.date + x.name; if (seen.has(k)) return false; seen.add(k); return true; })
       .sort((a, b) => a.date.localeCompare(b.date) || a.name.localeCompare(b.name));
     // 방학처럼 날마다 따로 오는 같은 이름은 하나로 묶는다(주말·공휴일을 건너 나흘 안이면 이어진 것으로)
@@ -111,7 +113,7 @@
       merged.push(item);
       last[x.name] = item;
     });
-    cache.sched = { at: today, items: merged };
+    cache.sched = { at: today, from, items: merged };
   }
 
   /** 오늘 쓸 자료가 없으면 받아 온다(하루에 한 번). 받은 뒤 보고 있는 화면을 다시 그린다 */
@@ -122,7 +124,8 @@
     const today = D.iso();
     const mon = weekMon || monday(today);
     const needWeek = cache.weeks[mon] !== today;
-    const needSched = !cache.sched || cache.sched.at !== today;
+    // 지난 판은 오늘부터만 받아 두었다: 받은 범위가 이번 달 첫 칸부터가 아니면 다시 받는다
+    const needSched = !cache.sched || cache.sched.at !== today || cache.sched.from !== D.monthGrid(today).start;
     if (!needWeek && !needSched) return;
     // 실패하면 5분 동안은 다시 묻지 않는다(화면을 다시 그릴 때마다 묻지 않게)
     if (lastError && Date.now() - lastErrorAt < 5 * 60 * 1000) return;

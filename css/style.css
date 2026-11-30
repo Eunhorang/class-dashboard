@@ -12,6 +12,10 @@
   --field-line: #868e97;
   --stamp: #d2392c;
   --blue: #2d6cb0;
+  --quiet-line: #b9bfc7;
+  --on-ink-muted: #d5d9de;
+  --dim-text: #687079; /* 흐림 글자가 24px보다 작을 때 */
+  --r-inner: 4px;
 
   --font: "Pretendard Variable", Pretendard, -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", "맑은 고딕", system-ui, sans-serif;
   --rail-w: 15rem;
@@ -622,6 +626,97 @@ body.big .tt-note { font-size: 1.15rem; }
 .todo-list .t { display: block; font-size: 1.08rem; line-height: 1.55; font-weight: 700; }
 .todo-list .who { display: block; font-size: 0.88rem; color: var(--ink-3); margin-top: 0.1rem; }
 .link-row { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+
+/* ---------- 행사 달력(행사 화면의 한 달, 오늘 화면의 이번 주) ----------
+ * 표처럼 요일 머리 아래 2px 먹선, 주 사이 1px 괘선. 토·일 칸은 좁게 둔다.
+ * 색은 더하지 않는다: 우리 반은 먹 테두리, 학교는 먹 글자, 학사·쉬는 날은 흐린 먹, 여러 날은 괘선 회색 띠.
+ * 오늘은 날짜를 먹으로 채우고(지금 진행 중인 것 하나), 고른 날은 먹 테두리로 둘러싼다. */
+.cal, .cal-strip { --cal-cols: minmax(0, 0.62fr) repeat(5, minmax(0, 1fr)) minmax(0, 0.62fr); }
+.cal { --cal-head: 2.15rem; --cal-lane: 1.45rem; }
+.cal-head { display: flex; align-items: center; flex-wrap: wrap; gap: 0.5rem 0.75rem; padding-bottom: 0.7rem; }
+.cal-title { font-size: 1.5rem; font-weight: 800; letter-spacing: -0.02em; min-width: 6.4em; }
+.cal-nav { display: flex; align-items: center; gap: 0.15rem; }
+.cal-nav .btn { margin-left: 0.4rem; }
+.cal-key { margin-left: auto; display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem 0.8rem; }
+.cal-key .cal-ev { margin: 0; }
+.cal-body { display: grid; grid-template-columns: minmax(0, 1fr) 17rem; gap: 2rem; align-items: start; }
+.cal-dow { display: grid; grid-template-columns: var(--cal-cols); border-bottom: 2px solid var(--ink); }
+.cal-dow span { padding: 0.4rem 0.45rem; font-size: 0.85rem; font-weight: 700; color: var(--ink-3); }
+.cal-week { display: grid; grid-template-columns: var(--cal-cols); min-height: calc(var(--cal-head) + 3 * var(--cal-lane) + 0.35rem); border-bottom: 1px solid var(--rule); }
+.cal-day { grid-row: 1 / -1; min-width: 0; padding: 0.2rem 0.3rem; border: 0; border-right: 1px solid var(--rule); background: none; color: var(--ink); font: inherit; text-align: left; text-decoration: none; cursor: pointer; }
+button.cal-day { appearance: none; display: flex; flex-direction: column; align-items: flex-start; justify-content: flex-start; }
+.cal-week > .cal-day:nth-child(7) { border-right: 0; }
+.cal-day:hover { background: var(--paper-2); }
+.cal-day:focus-visible { outline: 2.5px solid var(--blue); outline-offset: -3px; }
+.cal-num { display: inline-grid; place-items: center; min-width: 1.75rem; height: 1.75rem; padding: 0 0.3rem; border-radius: var(--r); font-size: 1rem; font-weight: 800; font-variant-numeric: tabular-nums; }
+.cal-day:is(.is-wkend, .is-off) .cal-num { color: var(--ink-3); }
+.cal-day:is(.is-past, .is-out) .cal-num { color: var(--dim-text); font-weight: 600; }
+.cal-day.is-today .cal-num { background: var(--ink); color: var(--paper); font-weight: 800; }
+.cal-day[aria-pressed="true"] { box-shadow: inset 0 0 0 2px var(--ink); border-radius: var(--r); border-right-color: transparent; }
+.cal-ev { align-self: center; min-width: 0; margin: 0 0.3rem; padding: 0.05rem 0.3rem; font-size: 0.85rem; font-weight: 700; line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--ink); pointer-events: none; }
+.cal-ev.is-class { justify-self: start; padding: 0 0.3rem; border: 1.5px solid var(--ink); border-radius: var(--r-inner); font-weight: 800; }
+.cal-ev:is(.is-neis, .is-off) { color: var(--ink-3); font-weight: 600; }
+.cal-ev.is-span { background: var(--rule); border-radius: var(--r-inner); }
+.cal-ev.is-span:is(.is-neis, .is-off) { color: var(--ink-2); }
+.cal-ev.cont-l { margin-left: 0; border-top-left-radius: 0; border-bottom-left-radius: 0; }
+.cal-ev.cont-r { margin-right: 0; border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.cal-ev.is-past { color: var(--dim-text); }
+.cal-ev.is-past.is-class { border-color: var(--quiet-line); }
+.cal-ev.is-past.is-span { background: var(--paper-2); }
+.cal-more { justify-self: end; align-self: center; margin: 0 0.45rem; font-size: 0.85rem; font-weight: 700; color: var(--ink-3); pointer-events: none; }
+.cal-panel-head { display: flex; align-items: baseline; justify-content: space-between; gap: 0.75rem; padding-bottom: 0.55rem; font-size: 1.1rem; font-weight: 800; }
+.cal-panel-head .rel { font-size: 0.85rem; font-weight: 800; color: var(--ink-3); }
+.cal-list .t { white-space: normal; }
+.cal-none { padding: 0.9rem 0.25rem; border-top: 2px solid var(--ink); color: var(--ink-2); }
+.cal-panel .row-btns { padding-top: 0.75rem; }
+/* 오늘 화면의 이번 주: 머리는 시간표 띠처럼, 오늘 칸은 먹선에 매달린 꼬리표와 옅은 종이 열 */
+.today > .cal-strip { margin: 1.4rem 0 0; }
+.cal-strip { --cal-head: 2.3rem; --cal-lane: 1.75rem; }
+.cal-strip .cal-week { border-top: 2px solid var(--ink); min-height: calc(var(--cal-head) + var(--cal-lane) + 0.4rem); }
+.cal-strip .cal-day { padding: 0; }
+.cal-strip .cal-num { display: flex; align-items: baseline; justify-content: flex-start; gap: 0.4rem; width: 100%; min-width: 0; height: var(--cal-head); padding: 0.4rem 0.55rem 0; border-radius: 0 0 8px 8px; }
+.cal-strip .cal-num b { font-weight: 800; }
+.cal-strip .cal-num .num { font-weight: 700; color: var(--ink-3); }
+.cal-strip .cal-day.is-today { background: var(--paper-2); }
+.cal-strip .cal-day.is-today .cal-num .num, .cal-strip .cal-more.on-today { color: var(--on-ink-muted); }
+.cal-strip .cal-ev { font-size: 1rem; }
+body.big .cal { --cal-head: 2.6rem; --cal-lane: 1.8rem; }
+body.big .cal-title { font-size: 1.8rem; }
+body.big .cal-body { grid-template-columns: minmax(0, 1fr) 20rem; }
+body.big .cal-num { min-width: 2.2rem; height: 2.2rem; font-size: 1.25rem; }
+body.big .cal-ev, body.big .cal-more { font-size: 1.1rem; }
+body.big .cal-strip { --cal-head: 2.7rem; --cal-lane: 2.1rem; }
+body.big .cal-strip .cal-num { height: var(--cal-head); }
+body.big .cal-strip .cal-ev { font-size: 1.25rem; }
+/* 크게 보기: 이번 주 줄은 제목 없이 맨 위 먹선에 바로 매달아 TV 한 화면에 아직 확인할 것까지 들게 한다 */
+body.big .today > .cal-strip { margin-top: 0; }
+body.big .cal-strip .section-head { display: none; }
+body.big .cal-strip .cal-week { border-top: 0; }
+body.big .cal-panel-head { font-size: 1.5rem; }
+body.big .cal-panel-head .rel { font-size: 1.1rem; }
+body.big .cal-list .t { font-size: 1.5rem; }
+body.big .cal-list .meta { font-size: 1.1rem; }
+body.big .cal-none { font-size: 1.25rem; }
+@media (max-width: 1100px) {
+  .cal-body { grid-template-columns: minmax(0, 1fr); }
+}
+/* 휴대폰: 칸이 좁아 글자 대신 짧은 막대로 보이고(범례가 막대 뜻을 알려 줌), 날을 누르면 아래에 그날 일정이 나온다 */
+@media (max-width: 640px) {
+  .cal { --cal-head: 2rem; --cal-lane: 0.6rem; }
+  .cal-key { margin-left: 0; width: 100%; }
+  .cal-week { min-height: calc(var(--cal-head) + 3 * var(--cal-lane) + 0.5rem); }
+  .cal-day { padding: 0.15rem 0.1rem; }
+  .cal-num { min-width: 1.6rem; height: 1.6rem; padding: 0 0.15rem; font-size: 0.85rem; }
+  .cal-week .cal-ev { height: 0.4rem; margin: 0 0.15rem; padding: 0; border-radius: var(--r-inner); font-size: 0; background: var(--ink-2); }
+  .cal-week .cal-ev.is-class { justify-self: stretch; background: none; }
+  .cal-week .cal-ev:is(.is-neis, .is-off) { background: var(--quiet-line); }
+  /* 여러 날은 넓은 화면처럼 가장 옅은 괘선 회색 띠, 지난 것은 모양을 둔 채 흐리게 */
+  .cal-week .cal-ev.is-span { background: var(--rule); }
+  .cal-week .cal-ev.is-past { opacity: 0.45; }
+  .cal-more { margin: 0 0.15rem; font-size: 0.85rem; }
+  .cal-strip { --cal-head: 2.9rem; --cal-lane: 0.6rem; }
+  .cal-strip .cal-num { flex-direction: column; align-items: center; gap: 0; padding: 0.3rem 0 0; font-size: 0.85rem; }
+}
 
 /* ---------- 시간표 ---------- */
 .tt-table { width: 100%; border-collapse: collapse; table-layout: fixed; }

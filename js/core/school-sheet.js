@@ -16,7 +16,7 @@
   const CACHE_KEY = 'class-dashboard/school-sheet';
   const STALE = 3 * 60 * 60 * 1000; // 세 시간이 지나거나 날이 바뀌면 다시 받는다
   const RETRY = 10 * 60 * 1000; // 받지 못하면 10분 동안은 저절로 다시 묻지 않는다
-  const BACK = 14; // 지난 2주부터
+  const BACK = 14; // 지난 2주부터(이번 달 달력 첫 칸이 더 이르면 거기서부터)
   const AHEAD = 200; // 앞으로 200일까지만 담는다
   const TAB = '일정';
   const OFF_DEFAULT = ['유치원'];
@@ -191,9 +191,12 @@
     return out;
   }
 
-  /** 반복 일정은 날마다 펼친다(주말과 휴업일 빼고). 담는 범위는 지난 2주 ~ 앞으로 200일 */
+  /** 반복 일정은 날마다 펼친다(주말과 휴업일 빼고).
+   *  담는 범위는 이번 달 달력 첫 칸(지난 2주가 더 이르면 거기) ~ 앞으로 200일. 행사 달력이 이번 달을 다 채운다 */
   function expand(list, today) {
-    const from = D.addDays(today, -BACK);
+    const back = D.addDays(today, -BACK);
+    const gridStart = D.monthGrid(today).start;
+    const from = gridStart < back ? gridStart : back;
     const to = D.addDays(today, AHEAD);
     const offs = list.filter((x) => x.kind === '휴업일').map((x) => [x.date, x.end || x.date]);
     const isOff = (d) => ['토', '일'].includes(D.weekday(d)) || offs.some(([a, b]) => d >= a && d <= b);

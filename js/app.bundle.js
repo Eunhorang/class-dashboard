@@ -131,6 +131,15 @@ try {
     while (['토', '일'].includes(weekday(d))) d = addDays(d, 1);
     return d;
   }
+  /** 그달 달력에 놓이는 칸: 1일이 든 주의 일요일부터 말일이 든 주의 토요일까지 */
+  function monthGrid(isoStr) {
+    const d = parse(isoStr) || new Date();
+    const first = new Date(d.getFullYear(), d.getMonth(), 1);
+    const last = new Date(d.getFullYear(), d.getMonth() + 1, 0);
+    const start = new Date(first.getFullYear(), first.getMonth(), 1 - first.getDay());
+    const end = new Date(last.getFullYear(), last.getMonth(), last.getDate() + 6 - last.getDay());
+    return { first: iso(first), last: iso(last), start: iso(start), end: iso(end) };
+  }
   function minutes(hhmm) {
     const m = /^(\d{1,2}):(\d{2})$/.exec(String(hhmm || ''));
     return m ? Number(m[1]) * 60 + Number(m[2]) : null;
@@ -184,7 +193,7 @@ try {
   CD.icon = icon;
   CD.rand = rand;
   CD.uid = uid;
-  CD.date = { WEEK, iso, parse, addDays, weekday, longDate, shortDate, daysFrom, dday, nextSchoolDay, minutes, clock, pad };
+  CD.date = { WEEK, iso, parse, addDays, weekday, longDate, shortDate, daysFrom, dday, nextSchoolDay, monthGrid, minutes, clock, pad };
   CD.won = won;
   CD.copyText = copyText;
   CD.download = download;
@@ -2584,7 +2593,7 @@ try {
   const CACHE_KEY = 'class-dashboard/school-sheet';
   const STALE = 3 * 60 * 60 * 1000; // 세 시간이 지나거나 날이 바뀌면 다시 받는다
   const RETRY = 10 * 60 * 1000; // 받지 못하면 10분 동안은 저절로 다시 묻지 않는다
-  const BACK = 14; // 지난 2주부터
+  const BACK = 14; // 지난 2주부터(이번 달 달력 첫 칸이 더 이르면 거기서부터)
   const AHEAD = 200; // 앞으로 200일까지만 담는다
   const TAB = '일정';
   const OFF_DEFAULT = ['유치원'];
@@ -2759,9 +2768,12 @@ try {
     return out;
   }
 
-  /** 반복 일정은 날마다 펼친다(주말과 휴업일 빼고). 담는 범위는 지난 2주 ~ 앞으로 200일 */
+  /** 반복 일정은 날마다 펼친다(주말과 휴업일 빼고).
+   *  담는 범위는 이번 달 달력 첫 칸(지난 2주가 더 이르면 거기) ~ 앞으로 200일. 행사 달력이 이번 달을 다 채운다 */
   function expand(list, today) {
-    const from = D.addDays(today, -BACK);
+    const back = D.addDays(today, -BACK);
+    const gridStart = D.monthGrid(today).start;
+    const from = gridStart < back ? gridStart : back;
     const to = D.addDays(today, AHEAD);
     const offs = list.filter((x) => x.kind === '휴업일').map((x) => [x.date, x.end || x.date]);
     const isOff = (d) => ['토', '일'].includes(D.weekday(d)) || offs.some(([a, b]) => d >= a && d <= b);
@@ -2991,6 +3003,145 @@ try {
     _parse: (text, today) => { const rows = parseCsv(text); const head = findHead(rows); return head ? expand(readRows(rows, head, today), today) : null; },
     _sources: sources,
   };
+})(window.CD = window.CD || {});
+} catch (e) { setTimeout(() => { throw e; }); }
+
+/* ==== js/core/agenda.js ==== */
+try {
+/*
+ * 행사 모아 보기 — 행사 화면의 한 달 달력과 오늘 화면의 '이번 주'가 함께 쓴다
+ * 교사가 넣은 행사, 구글 시트의 학교 일정, 나이스 학사일정을 한 목록으로 모은다.
+ * 같은 날 같은 이름이면 하나만 둔다(교사가 넣은 것 > 시트 > 나이스).
+ * 한 주(일~토)는 한 줄로 그린다. 여러 날 일정은 칸을 가로지르는 띠, 하루 일정은 그날 칸에 한 줄이고
+ * 칸에 다 못 들어가면 '+2'처럼 줄인다. 자세한 것은 행사 화면에서 날을 골라 본다.
+ * 색은 더하지 않는다(DESIGN.md 두 잉크 규칙): 우리 반 행사는 먹 테두리, 학사일정과 쉬는 날은 흐린 먹, 여러 날은 괘선 회색 띠.
+ */
+(function (CD) {
+  'use strict';
+
+  const h = CD.h;
+  const D = CD.date;
+  const store = CD.store;
+
+  /** 같은 날 칸 안 순서: 쉬는 날 > 우리 반 > 학교 > 학사. 같은 종류면 교사가 넣은 것 > 시트 > 나이스 */
+  const RANK = { off: 0, class: 1, school: 2, neis: 3 };
+  const SRC = { own: 0, sheet: 1, neis: 2 };
+  const spanDays = (x) => (x.end ? D.daysFrom(x.end, x.date) + 1 : 1);
+  const order = (a, b) => a.date.localeCompare(b.date) || spanDays(b) - spanDays(a) || RANK[a.cls] - RANK[b.cls] || SRC[a.src] - SRC[b.src] || a.title.localeCompare(b.title, 'ko');
+  /** 칸에 그릴 때만 '2026. 찾아가는 …'의 해 머리를 뗀다(고른 날 칸과 이름표에는 그대로) */
+  const cellTitle = (t) => t.replace(/^(?:19|20)\d{2}\.\s+/, '') || t;
+
+  /** from~to에 걸친 행사(날짜순). 행사 기능을 끄면 빈 목록
+   *  { date, end(여러 날일 때만), title, src: own|sheet|neis, cls: class|school|neis|off, memo, kind, every, ev(교사가 넣은 행사) } */
+  function between(from, to) {
+    const s = store.state;
+    if (!s || !store.isOn('events')) return [];
+    const ss = CD.schoolSheet;
+    const same = ss ? ss.same : (a, b) => a.date === b.date && (a.title || a.name) === (b.title || b.name);
+    const own = s.events.map((e) => ({ date: e.date, end: '', title: e.title, src: 'own', cls: e.scope === 'class' ? 'class' : 'school', memo: e.memo || '', ev: e }));
+    const sheet = ss ? ss.items(s.events).map((x) => ({
+      date: x.date, end: x.end || '', title: x.title, src: 'sheet', cls: x.kind === '휴업일' ? 'off' : 'school', kind: x.kind || '', memo: x.memo || '', every: x.every || '',
+    })) : [];
+    const neis = CD.neis && CD.neis.on() ? CD.neis.schedule()
+      .filter((x) => !s.events.some((e) => same(e, x)) && !sheet.some((y) => same(y, x)))
+      .map((x) => ({ date: x.date, end: x.end && x.end > x.date ? x.end : '', title: x.name, src: 'neis', cls: x.off ? 'off' : 'neis', memo: '' })) : [];
+    return own.concat(sheet, neis).filter((x) => x.date <= to && (x.end || x.date) >= from).sort(order);
+  }
+
+  /** 그날에 걸친 것 */
+  const onDay = (list, day) => list.filter((x) => x.date <= day && (x.end || x.date) >= day);
+
+  /** 칸 단추·링크의 이름표: 화면 읽기 프로그램은 칸 안의 띠 대신 이것을 읽는다 */
+  function dayLabel(day, list, today) {
+    const items = onDay(list, day);
+    const parts = [D.longDate(day)];
+    if (day === today) parts.push('오늘');
+    parts.push(items.length
+      ? '행사 ' + items.length + '개: ' + items.slice(0, 4).map((x) => x.title).join(', ') + (items.length > 4 ? ' 외' : '')
+      : '행사 없음');
+    return parts.join(', ');
+  }
+
+  /** 칸 모양: 주말, 지난 날, 오늘, 쉬는 날 */
+  function dayClass(day, list, today, extra) {
+    const wd = D.WEEK.indexOf(D.weekday(day));
+    const cls = ['cal-day'];
+    if (wd === 0 || wd === 6) cls.push('is-wkend');
+    if (day < today) cls.push('is-past');
+    if (day === today) cls.push('is-today');
+    if (onDay(list, day).some((x) => x.cls === 'off')) cls.push('is-off');
+    return cls.concat(extra || []).join(' ');
+  }
+
+  /**
+   * 한 주(일~토) 한 줄. days는 날짜 7개, list는 between()으로 모은 것.
+   * opt.lanes: 칸마다 보일 줄 수(넘치면 아래에 '+2'), opt.today, opt.cell(day): 칸 요소(단추나 링크)
+   */
+  function week(days, list, opt) {
+    const first = days[0];
+    const last = days[6];
+    const segs = [];
+    list.forEach((x) => {
+      const endDay = x.end || x.date;
+      if (x.date > last || endDay < first) return;
+      const a = x.date > first ? x.date : first;
+      const b = endDay < last ? endDay : last;
+      segs.push({ x, c: days.indexOf(a), n: D.daysFrom(b, a) + 1, span: x.end ? 1 : 0, cl: x.date < first, cr: endDay > last });
+    });
+    // 여러 날 띠가 먼저 윗줄을 잡고, 하루 일정은 칸마다 순서대로 그 아래를 채운다
+    segs.sort((p, q) => q.span - p.span || p.c - q.c || q.n - p.n || RANK[p.x.cls] - RANK[q.x.cls] || SRC[p.x.src] - SRC[q.x.src]);
+    const taken = [];
+    segs.forEach((g) => {
+      let r = 0;
+      while (taken[r] && taken[r].slice(g.c, g.c + g.n).some(Boolean)) r++;
+      if (!taken[r]) taken[r] = [false, false, false, false, false, false, false];
+      for (let k = g.c; k < g.c + g.n; k++) taken[r][k] = true;
+      g.r = r;
+    });
+    const lanes = opt.lanes;
+    const shown = Math.min(taken.length, lanes);
+    const more = [0, 0, 0, 0, 0, 0, 0];
+    segs.forEach((g) => { if (g.r >= lanes) for (let k = g.c; k < g.c + g.n; k++) more[k]++; });
+    const el = h('div', { class: 'cal-week', style: { 'grid-template-rows': 'var(--cal-head) ' + (shown ? 'repeat(' + shown + ', var(--cal-lane)) ' : '') + '1fr' } });
+    days.forEach((day, k) => {
+      const cell = opt.cell(day);
+      cell.style.gridColumn = String(k + 1);
+      el.append(cell);
+    });
+    segs.forEach((g) => {
+      if (g.r >= lanes) return;
+      const x = g.x;
+      const cls = ['cal-ev', 'is-' + x.cls];
+      if (g.span) cls.push('is-span');
+      if (g.cl) cls.push('cont-l');
+      if (g.cr) cls.push('cont-r');
+      if ((x.end || x.date) < opt.today) cls.push('is-past');
+      el.append(h('span', { class: cls.join(' '), style: { 'grid-column': (g.c + 1) + ' / span ' + g.n, 'grid-row': String(g.r + 2) }, aria: { hidden: 'true' } }, cellTitle(x.title)));
+    });
+    // 넘친 개수는 날짜 줄 오른쪽 끝에 둔다(주마다 높이가 같게)
+    more.forEach((m, k) => {
+      if (m) el.append(h('span', { class: 'cal-more num' + (days[k] === opt.today ? ' on-today' : ''), style: { 'grid-column': String(k + 1), 'grid-row': '1' }, aria: { hidden: 'true' }, text: '+' + m }));
+    });
+    return el;
+  }
+
+  /** 오늘 화면의 '이번 주' 한 줄. 칸을 누르면 그날을 고른 행사 달력으로 간다. lanes: 칸마다 보일 줄 수 */
+  function weekStrip(today, lanes) {
+    const start = D.addDays(today, -D.WEEK.indexOf(D.weekday(today)));
+    const days = [0, 1, 2, 3, 4, 5, 6].map((i) => D.addDays(start, i));
+    const list = between(days[0], days[6]);
+    const row = week(days, list, {
+      lanes: lanes || 3,
+      today,
+      cell: (day) => h('a', { class: dayClass(day, list, today), href: '#/events/' + day, aria: { label: dayLabel(day, list, today) } },
+        h('span', { class: 'cal-num' }, h('b', { text: D.weekday(day) }), h('span', { class: 'num', text: String(Number(day.slice(8))) }))),
+    });
+    return h('section', { class: 'section cal-strip' },
+      h('div', { class: 'section-head' }, h('h2', { text: '이번 주' }), h('a', { class: 'text-btn', href: '#/events', text: '행사 달력' })),
+      row);
+  }
+
+  CD.agenda = { between, onDay, dayLabel, dayClass, week, weekStrip };
 })(window.CD = window.CD || {});
 } catch (e) { setTimeout(() => { throw e; }); }
 
@@ -3471,13 +3622,21 @@ try {
         .map((x) => (x.date < today
           ? { date: today, end: x.end, title: x.title, scope: 'school', now: true }
           : { date: x.date, title: x.title + range(x), scope: 'school' }));
+      // 나이스 학사일정은 이번 달 첫 칸부터 받아 두므로 끝난 것은 빼고, 이어지는 방학 같은 것은 '진행 중'으로
       const neis = CD.neis && CD.neis.on() ? CD.neis.schedule()
+        .filter((x) => (x.end || x.date) >= today)
         .filter((x) => !s.events.some((e) => ss ? ss.same(e, x) : e.date === x.date && e.title === x.name) && !sheetItems.some((y) => ss.same(y, x)))
-        .map((x) => ({ date: x.date, title: x.name + range(x), scope: 'neis' })) : [];
+        .map((x) => (x.date < today
+          ? { date: today, end: x.end, title: x.name, scope: 'neis', now: true }
+          : { date: x.date, title: x.name + range(x), scope: 'neis' })) : [];
+      // 이번 주(진행 중인 것 포함)는 위 '이번 주' 줄에 있으니 여기서는 다음 주부터 센다.
+      // 크게 보기(교실 TV)에서는 아직 확인할 것이 한 화면에 들도록 셋만
+      const weekEnd = D.addDays(today, 6 - D.WEEK.indexOf(D.weekday(today)));
       const upcoming = s.events.concat(sheet, neis)
+        .filter((e) => !e.now && e.date > weekEnd)
         .filter((e) => { const n = D.daysFrom(e.date); return n != null && n >= 0 && n <= 60; })
-        .sort((a, b) => a.date.localeCompare(b.date) || (b.now ? 1 : 0) - (a.now ? 1 : 0))
-        .slice(0, 5);
+        .sort((a, b) => a.date.localeCompare(b.date))
+        .slice(0, document.body.classList.contains('big') ? 3 : 5);
       const sec = h('section', { class: 'section' },
         h('div', { class: 'section-head' }, h('h2', { text: '다가오는 행사' }), h('a', { class: 'text-btn', href: '#/events', text: '행사 보기' })));
       if (upcoming.length) {
@@ -3486,7 +3645,7 @@ try {
           h('span', { class: 'when', text: e.now ? '~' + D.shortDate(e.end) : D.shortDate(e.date) }),
           h('span', null, e.title, h('span', { class: 'scope', text: e.scope === 'class' ? '학급' : e.scope === 'neis' ? '학사' : '학교' }))))));
       } else {
-        sec.append(CD.ui.empty('두 달 안에 잡힌 행사가 없어요'));
+        sec.append(CD.ui.empty('다음 주부터 두 달 안에 잡힌 행사가 없어요'));
       }
       right.append(sec);
     }
@@ -3512,7 +3671,9 @@ try {
     }
 
     const cols = h('div', { class: 'today-cols' }, left, right);
-    root.append(h('div', { class: 'today' }, top, cols));
+    // 이번 주: 행사 달력의 한 주를 날짜 칸마다 놓는다(오늘 칸은 시간표처럼 먹으로). 크게 보기에서는 칸마다 두 줄
+    const week = store.isOn('events') && CD.agenda ? CD.agenda.weekStrip(today, document.body.classList.contains('big') ? 2 : 3) : null;
+    root.append(h('div', { class: 'today' }, top, week, cols));
   }
 
   function fillStrip(strip, s, info) {
@@ -3822,7 +3983,7 @@ try {
 try {
 /*
  * 급식과 학사일정 — 나이스 교육정보 개방 포털(open.neis.go.kr)에서 받아 온다
- * 학교를 고르면 이번 주 급식(중식)과 다가오는 학사일정을 받아 이 브라우저에 하루 동안 담아 둔다.
+ * 학교를 고르면 이번 주 급식(중식)과 학사일정(이번 달 달력 첫 칸부터 앞으로 8주까지)을 받아 이 브라우저에 하루 동안 담아 둔다.
  * 보내는 것은 교육청 코드, 학교 코드, 날짜, 교사가 넣은 인증키뿐이고 학생 자료는 보내지 않는다.
  * 인증키가 없으면 한 번에 다섯 줄까지만 받을 수 있어서 학사일정은 한 주씩 나눠 받는다.
  * CSP(index.html)는 이 주소 한 곳만 열어 둔다.
@@ -3907,20 +4068,22 @@ try {
   async function loadSchedule() {
     const n = conf();
     const today = D.iso();
+    // 행사 달력이 이번 달을 다 채우도록 이번 달 달력 첫 칸(일요일)부터 받는다
+    const from = D.monthGrid(today).start;
     const end = D.addDays(today, DAYS_AHEAD);
     const rows = [];
     if (n.key) {
-      rows.push(...await call('SchoolSchedule', { ATPT_OFCDC_SC_CODE: n.office, SD_SCHUL_CODE: n.code, AA_FROM_YMD: ymd(today), AA_TO_YMD: ymd(end) }));
+      rows.push(...await call('SchoolSchedule', { ATPT_OFCDC_SC_CODE: n.office, SD_SCHUL_CODE: n.code, AA_FROM_YMD: ymd(from), AA_TO_YMD: ymd(end) }));
     } else {
       // 인증키가 없으면 다섯 줄까지라 한 주씩(월~금) 나눠 묻는다
-      for (let mon = monday(today); mon <= end; mon = D.addDays(mon, 7)) {
+      for (let mon = D.addDays(from, 1); mon <= end; mon = D.addDays(mon, 7)) {
         rows.push(...await call('SchoolSchedule', { ATPT_OFCDC_SC_CODE: n.office, SD_SCHUL_CODE: n.code, AA_FROM_YMD: ymd(mon), AA_TO_YMD: ymd(D.addDays(mon, 4)) }));
       }
     }
     const seen = new Set();
     const list = rows
       .map((r) => ({ date: fromYmd(String(r.AA_YMD)), name: String(r.EVENT_NM || '').trim(), off: r.SBTR_DD_SC_NM === '휴업일' }))
-      .filter((x) => x.name && x.date >= today && x.name !== '토요휴업일' && !['토', '일'].includes(D.weekday(x.date)))
+      .filter((x) => x.name && x.date >= from && x.name !== '토요휴업일' && !['토', '일'].includes(D.weekday(x.date)))
       .filter((x) => { const k = x.date + x.name; if (seen.has(k)) return false; seen.add(k); return true; })
       .sort((a, b) => a.date.localeCompare(b.date) || a.name.localeCompare(b.name));
     // 방학처럼 날마다 따로 오는 같은 이름은 하나로 묶는다(주말·공휴일을 건너 나흘 안이면 이어진 것으로)
@@ -3933,7 +4096,7 @@ try {
       merged.push(item);
       last[x.name] = item;
     });
-    cache.sched = { at: today, items: merged };
+    cache.sched = { at: today, from, items: merged };
   }
 
   /** 오늘 쓸 자료가 없으면 받아 온다(하루에 한 번). 받은 뒤 보고 있는 화면을 다시 그린다 */
@@ -3944,7 +4107,8 @@ try {
     const today = D.iso();
     const mon = weekMon || monday(today);
     const needWeek = cache.weeks[mon] !== today;
-    const needSched = !cache.sched || cache.sched.at !== today;
+    // 지난 판은 오늘부터만 받아 두었다: 받은 범위가 이번 달 첫 칸부터가 아니면 다시 받는다
+    const needSched = !cache.sched || cache.sched.at !== today || cache.sched.from !== D.monthGrid(today).start;
     if (!needWeek && !needSched) return;
     // 실패하면 5분 동안은 다시 묻지 않는다(화면을 다시 그릴 때마다 묻지 않게)
     if (lastError && Date.now() - lastErrorAt < 5 * 60 * 1000) return;
@@ -6790,7 +6954,8 @@ try {
 try {
 /*
  * 행사 — 학교와 학급 행사 안내
- * 다가오는 행사는 D-day와 함께 오늘 화면에도 보인다.
+ * 맨 위 한 달 달력에 교사가 넣은 행사, 구글 시트의 학교 일정, 나이스 학사일정을 함께 놓는다(js/core/agenda.js).
+ * 날을 고르면 오른쪽에 그날 일정이 자세히 나온다. 다가오는 행사는 D-day와 함께 오늘 화면에도 보인다.
  * 구글 시트를 연결하면 학교 일정(주간·월중 계획)을 읽어 와 학교 행사로 함께 보여 준다(js/core/school-sheet.js).
  * 시트에서 온 일정은 여기서 고치지 않고 시트에서 고친다.
  */
@@ -6801,15 +6966,16 @@ try {
   const D = CD.date;
   const store = CD.store;
   const SHEET_DAYS = 60; // 시트 일정은 앞으로 두 달만 목록에 보인다
+  const LANES = 3; // 달력 칸마다 보일 줄 수
 
-  function edit(ev) {
+  function edit(ev, day) {
     const s = store.state;
     CD.ui.form({
       title: ev ? '행사 고치기' : '행사 추가',
       submit: ev ? '저장' : '추가',
       fields: [
         { name: 'title', label: '행사 이름', value: ev ? ev.title : '', required: true, placeholder: '예: 현장체험학습', wide: true },
-        { name: 'date', label: '날짜', type: 'date', value: ev ? ev.date : D.addDays(D.iso(), 7), required: true },
+        { name: 'date', label: '날짜', type: 'date', value: ev ? ev.date : day || D.addDays(D.iso(), 7), required: true },
         { name: 'scope', label: '구분', type: 'seg', value: ev ? ev.scope : 'school', options: [{ value: 'school', label: '학교 행사' }, { value: 'class', label: '학급 행사' }] },
         { name: 'memo', label: '메모', value: ev ? ev.memo : '', placeholder: '예: 도시락, 물, 편한 옷', wide: true },
       ],
@@ -6834,6 +7000,132 @@ try {
     CD.ui.toast(CD.ko.josa('‘' + ev.title + '’', '을/를') + ' 지웠어요.', { action: '되돌리기', fn: () => { list.splice(at, 0, ev); store.save(); CD.refresh(); } });
   }
 
+  /* ---------- 한 달 달력 ---------- */
+  let view = null; // { month: 'YYYY-MM', sel: 'YYYY-MM-DD' }. 다른 화면으로 가면 지워서 다시 오면 이번 달부터
+
+  const monthOf = (day) => day.slice(0, 7);
+  const monthName = (month) => month.slice(0, 4) + '년 ' + Number(month.slice(5, 7)) + '월';
+  function shiftMonth(month, n) {
+    const d = new Date(Number(month.slice(0, 4)), Number(month.slice(5, 7)) - 1 + n, 1);
+    return d.getFullYear() + '-' + D.pad(d.getMonth() + 1);
+  }
+  /** 날짜를 n달 옮긴다. 그달에 없는 날(31일 같은)은 말일로 */
+  function addMonths(day, n) {
+    const month = shiftMonth(monthOf(day), n);
+    const last = D.monthGrid(month + '-01').last;
+    const d = month + '-' + day.slice(8);
+    return d > last ? last : d;
+  }
+
+  /** 고른 날 일정 한 줄: 교사가 넣은 것은 눌러 고치고, 시트·나이스에서 온 것은 어디서 왔는지 적는다 */
+  function panelRow(x) {
+    const range = x.end ? D.shortDate(x.date) + ' ~ ' + D.shortDate(x.end) : '';
+    if (x.src === 'own') {
+      return h('li', null, h('button', { type: 'button', on: { click: () => edit(x.ev) } },
+        h('span', { class: 't', text: x.title }),
+        h('span', { class: 'meta', text: [x.cls === 'class' ? '학급 행사' : '학교 행사', x.memo].filter(Boolean).join(' · ') })));
+    }
+    const meta = x.src === 'sheet'
+      ? [range, x.every ? '매주 ' + x.every + '요일' : '', x.kind || '학교 일정', x.memo]
+      : [range, x.cls === 'off' ? '휴업일' : '학사일정'];
+    // 어디서 왔는지는 교사에게만(크게 보기에서는 숨긴다)
+    return h('li', null, h('div', { class: 'row' },
+      h('span', { class: 't', text: x.title }),
+      h('span', { class: 'meta' }, meta.filter(Boolean).join(' · '),
+        h('span', { class: 'teacher-only', text: ' · ' + (x.src === 'sheet' ? '구글 시트' : '나이스') }))));
+  }
+
+  function calendar() {
+    if (!view) { const t = D.iso(); view = { month: monthOf(t), sel: t }; }
+    const title = h('h2', { class: 'cal-title num' });
+    const toToday = CD.ui.btn('이번 달', () => { const t = D.iso(); view = { month: monthOf(t), sel: t }; draw(true); }, 'sm quiet');
+    const body = h('div', { class: 'cal-body' });
+
+    function move(n) {
+      const t = D.iso();
+      const month = shiftMonth(view.month, n);
+      view = { month, sel: monthOf(t) === month ? t : month + '-01' };
+      draw(false);
+    }
+
+    function dayBtn(day, list, t) {
+      const sel = day === view.sel;
+      const n = Number(day.slice(8));
+      const aria = { pressed: String(sel), label: CD.agenda.dayLabel(day, list, t) };
+      if (day === t) aria.current = 'date';
+      return h('button', {
+        type: 'button',
+        class: CD.agenda.dayClass(day, list, t, monthOf(day) === view.month ? null : ['is-out']),
+        tabindex: sel ? '0' : '-1',
+        data: { day },
+        aria,
+        on: { click: () => { view.sel = day; draw(true); } },
+      }, h('span', { class: 'cal-num num', text: n === 1 ? Number(day.slice(5, 7)) + '.' + n : String(n) }));
+    }
+
+    function panel(day, t) {
+      const items = CD.agenda.between(day, day);
+      const n = D.daysFrom(day, t);
+      return h('div', { class: 'cal-panel' },
+        h('h3', { class: 'cal-panel-head' },
+          h('span', { text: D.longDate(day) }),
+          h('span', { class: 'rel num', text: n === 0 ? '오늘' : n > 0 ? 'D-' + n : -n + '일 전' })),
+        items.length
+          ? h('ul', { class: 'items cal-list' }, items.map(panelRow))
+          : h('p', { class: 'cal-none', text: '잡힌 행사가 없어요.' }),
+        h('div', { class: 'row-btns teacher-only' }, CD.ui.btn('이 날에 행사 추가', () => edit(null, day), 'sm quiet')));
+    }
+
+    // 화살표는 하루·한 주, Home·End는 그 주 처음·끝, PageUp·PageDown은 한 달
+    function onKey(e) {
+      const btn = e.target.closest('.cal-day');
+      if (!btn || e.altKey || e.ctrlKey || e.metaKey) return;
+      const day = btn.dataset.day;
+      const wd = D.WEEK.indexOf(D.weekday(day));
+      const to = {
+        ArrowLeft: D.addDays(day, -1), ArrowRight: D.addDays(day, 1), ArrowUp: D.addDays(day, -7), ArrowDown: D.addDays(day, 7),
+        Home: D.addDays(day, -wd), End: D.addDays(day, 6 - wd), PageUp: addMonths(day, -1), PageDown: addMonths(day, 1),
+      }[e.key];
+      if (!to) return;
+      e.preventDefault();
+      view = { month: monthOf(to), sel: to };
+      draw(true);
+    }
+
+    function draw(focusSel) {
+      const t = D.iso();
+      const g = D.monthGrid(view.month + '-01');
+      const list = CD.agenda.between(g.start, g.end);
+      const name = monthName(view.month);
+      title.textContent = name;
+      toToday.hidden = view.month === monthOf(t);
+      const weeks = [];
+      for (let d = g.start; d <= g.end; d = D.addDays(d, 7)) weeks.push([0, 1, 2, 3, 4, 5, 6].map((i) => D.addDays(d, i)));
+      const grid = h('div', { class: 'cal-grid', role: 'group', aria: { label: name + ' 행사 달력, 화살표 글쇠로 날을 옮겨요' }, on: { keydown: onKey } },
+        h('div', { class: 'cal-dow', aria: { hidden: 'true' } }, D.WEEK.map((w) => h('span', { text: w }))),
+        weeks.map((days) => CD.agenda.week(days, list, { lanes: LANES, today: t, cell: (day) => dayBtn(day, list, t) })));
+      body.replaceChildren(grid, panel(view.sel, t));
+      if (focusSel) grid.querySelector('[data-day="' + view.sel + '"]')?.focus();
+    }
+
+    const sec = h('section', { class: 'section cal' },
+      h('div', { class: 'cal-head' },
+        title,
+        h('div', { class: 'cal-nav' },
+          h('button', { type: 'button', class: 'icon-btn', aria: { label: '지난달' }, on: { click: () => move(-1) } }, CD.icon('left')),
+          h('button', { type: 'button', class: 'icon-btn', aria: { label: '다음 달' }, on: { click: () => move(1) } }, CD.icon('right')),
+          toToday),
+        h('p', { class: 'cal-key', aria: { hidden: 'true' } },
+          h('span', { class: 'cal-ev is-class' }, '우리 반'),
+          h('span', { class: 'cal-ev is-school' }, '학교'),
+          h('span', { class: 'cal-ev is-neis' }, '학사·쉬는 날'),
+          h('span', { class: 'cal-ev is-school is-span' }, '여러 날'))),
+      body);
+    draw(false);
+    return sec;
+  }
+
+  /* ---------- 목록 ---------- */
   function ownRow(ev, past) {
     return h('li', null, h('button', { type: 'button', on: { click: () => edit(ev) } },
       h('span', { class: 't', text: ev.title }),
@@ -6871,12 +7163,12 @@ try {
     return (day === D.iso() ? '오늘' : D.shortDate(day)) + ' ' + D.clock(d);
   }
 
-  /** 구글 시트 연결 상태와 단추 */
+  /** 구글 시트 연결 상태와 단추(교사용이라 크게 보기에서는 숨긴다) */
   function sheetSection() {
     const ss = CD.schoolSheet;
     const st = ss.status();
     if (!st.url) {
-      return h('section', { class: 'section' },
+      return h('section', { class: 'section teacher-only' },
         h('h2', { text: '학교 일정 (구글 시트)' }),
         h('div', { class: 'ruled', style: { 'padding-top': '0.8rem', display: 'grid', gap: '0.7rem' } },
           h('p', { class: 'help', text: '학교 일정을 구글 시트에 적고 있다면 시트 주소를 넣어 두세요. 주간·월중 일정을 읽어 와 학교 행사로 함께 보여 주고 오늘 화면의 다가오는 행사에도 띄워요.' }),
@@ -6885,7 +7177,7 @@ try {
     const status = st.busy && !st.at ? '구글 시트에서 일정을 받는 중이에요.'
       : st.at ? when(st.at) + '에 일정 ' + st.total + '개를 받았어요. ' + (st.off.length ? CD.ko.josa(st.off.join('·'), '은/는') + ' 숨기고 목록에는' : '목록에는') + ' 앞으로 두 달 치만 보여 줘요.'
       : '아직 일정을 받지 못했어요.';
-    return h('section', { class: 'section' },
+    return h('section', { class: 'section teacher-only' },
       h('h2', { text: '학교 일정 (구글 시트)' }),
       h('div', { class: 'ruled', style: { 'padding-top': '0.8rem', display: 'grid', gap: '0.7rem' } },
         h('p', { class: 'help', role: 'status' }, status, ' ', h('a', { class: 'text-btn', href: st.url, target: '_blank', rel: 'noopener noreferrer', text: '시트 열기' })),
@@ -6898,12 +7190,20 @@ try {
         h('p', { class: 'help small', text: '세 시간마다, 그리고 날이 바뀌면 저절로 다시 받아요. 시트에는 아무것도 쓰지 않아요. 시트에서 온 일정은 시트에서 고쳐 주세요.' })));
   }
 
-  function render(root) {
+  function render(root, ctx) {
     const s = store.state;
     const today = D.iso();
+    // 오늘 화면 '이번 주'에서 날을 눌러 오면(#/events/2026-12-03) 그날을 고른 달력을 연다
+    const want = ctx && ctx.params ? ctx.params[0] : '';
+    if (want && /^\d{4}-\d{2}-\d{2}$/.test(want) && D.iso(D.parse(want)) === want) {
+      view = { month: monthOf(want), sel: want };
+      history.replaceState(null, '', '#/events');
+    }
     const ss = CD.schoolSheet;
     if (ss) ss.ensure();
     const st = ss ? ss.status() : null;
+    // 나이스 학사일정은 이번 달 첫 칸부터 받아 두므로 목록에는 끝나지 않은 것만
+    const neis = CD.neis && CD.neis.on() ? (CD.neis.ensure(), CD.neis.schedule().filter((x) => (x.end || x.date) >= today)) : [];
     const own = s.events.slice().sort((a, b) => a.date.localeCompare(b.date));
     const sheet = ss ? ss.items(s.events).filter((x) => (x.end || x.date) >= today && D.daysFrom(x.date) <= SHEET_DAYS) : [];
     // 진행 중인 여러 날 일정은 오늘 자리에 둔다
@@ -6913,16 +7213,15 @@ try {
     const past = own.filter((e) => D.daysFrom(e.date) < 0).reverse().slice(0, 10);
     const actions = [
       ss ? (st.url
-        ? CD.ui.btn(st.busy ? '받는 중…' : '시트 동기화', ss.syncNow, 'quiet', st.busy ? { disabled: true } : null)
-        : CD.ui.btn('구글 시트 연결', ss.connect, 'quiet')) : null,
-      CD.ui.btn('행사 추가', () => edit(null), 'primary'),
+        ? CD.ui.btn(st.busy ? '받는 중…' : '시트 동기화', ss.syncNow, 'quiet teacher-only', st.busy ? { disabled: true } : null)
+        : CD.ui.btn('구글 시트 연결', ss.connect, 'quiet teacher-only')) : null,
+      CD.ui.btn('행사 추가', () => edit(null), 'primary teacher-only'),
     ].filter(Boolean);
-    const neis = CD.neis && CD.neis.on() ? (CD.neis.ensure(), CD.neis.schedule()) : [];
     const neisSec = CD.neis && CD.neis.on() ? h('section', { class: 'section' },
       h('h2', { text: '학사일정 (나이스)' }),
       neis.length ? h('ul', { class: 'items' }, neis.map((x) => h('li', null, h('div', { class: 'row' },
         h('span', { class: 't', text: x.name }),
-        h('span', { class: 'count num' }, h('b', { text: D.dday(x.date) })),
+        h('span', { class: 'count num' }, h('b', { text: x.date < today ? '진행 중' : D.dday(x.date) })),
         h('span', { class: 'meta', text: D.longDate(x.date) + (x.end && x.end !== x.date ? ' ~ ' + D.longDate(x.end) : '') + (x.off ? ' · 휴업일' : '') })))))
         : CD.ui.empty(CD.neis.loading() ? '학사일정을 받아 오는 중이에요' : '앞으로 8주 안의 학사일정이 없어요'),
       h('p', { class: 'help small', style: { 'margin-top': '0.6rem' }, text: '나이스 교육정보 개방 포털에서 받아 와요. 오늘 화면의 다가오는 행사에도 ‘학사’로 함께 보여요.' })) : null;
@@ -6932,8 +7231,9 @@ try {
         ? grouped(up, today).map((g) => h('div', { class: 'ev-group' }, h('h3', { text: g.label }), h('ul', { class: 'items' }, g.list.map((it) => it.el()))))
         : own.length || (st && st.url)
           ? CD.ui.empty('다가오는 행사가 없어요')
-          : CD.ui.empty('등록된 행사가 없어요', '학교 행사와 학급 행사를 넣으면 오늘 화면에 D-day로 보여요.', CD.ui.btn('행사 추가', () => edit(null), 'primary')));
+          : CD.ui.empty('등록된 행사가 없어요', '학교 행사와 학급 행사를 넣으면 달력에 놓이고 오늘 화면에 D-day로 보여요.', CD.ui.btn('행사 추가', () => edit(null), 'primary teacher-only')));
     root.append(CD.ui.page('행사', actions,
+      calendar(),
       upSec,
       neisSec,
       ss ? sheetSection() : null,
@@ -6951,6 +7251,7 @@ try {
       return (s.events.filter((e) => near(e.date)).length + sheet) || '';
     },
     render,
+    leave(changed) { if (changed) view = null; },
   });
 })(window.CD = window.CD || {});
 } catch (e) { setTimeout(() => { throw e; }); }

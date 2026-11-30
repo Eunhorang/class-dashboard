@@ -206,13 +206,21 @@
         .map((x) => (x.date < today
           ? { date: today, end: x.end, title: x.title, scope: 'school', now: true }
           : { date: x.date, title: x.title + range(x), scope: 'school' }));
+      // 나이스 학사일정은 이번 달 첫 칸부터 받아 두므로 끝난 것은 빼고, 이어지는 방학 같은 것은 '진행 중'으로
       const neis = CD.neis && CD.neis.on() ? CD.neis.schedule()
+        .filter((x) => (x.end || x.date) >= today)
         .filter((x) => !s.events.some((e) => ss ? ss.same(e, x) : e.date === x.date && e.title === x.name) && !sheetItems.some((y) => ss.same(y, x)))
-        .map((x) => ({ date: x.date, title: x.name + range(x), scope: 'neis' })) : [];
+        .map((x) => (x.date < today
+          ? { date: today, end: x.end, title: x.name, scope: 'neis', now: true }
+          : { date: x.date, title: x.name + range(x), scope: 'neis' })) : [];
+      // 이번 주(진행 중인 것 포함)는 위 '이번 주' 줄에 있으니 여기서는 다음 주부터 센다.
+      // 크게 보기(교실 TV)에서는 아직 확인할 것이 한 화면에 들도록 셋만
+      const weekEnd = D.addDays(today, 6 - D.WEEK.indexOf(D.weekday(today)));
       const upcoming = s.events.concat(sheet, neis)
+        .filter((e) => !e.now && e.date > weekEnd)
         .filter((e) => { const n = D.daysFrom(e.date); return n != null && n >= 0 && n <= 60; })
-        .sort((a, b) => a.date.localeCompare(b.date) || (b.now ? 1 : 0) - (a.now ? 1 : 0))
-        .slice(0, 5);
+        .sort((a, b) => a.date.localeCompare(b.date))
+        .slice(0, document.body.classList.contains('big') ? 3 : 5);
       const sec = h('section', { class: 'section' },
         h('div', { class: 'section-head' }, h('h2', { text: '다가오는 행사' }), h('a', { class: 'text-btn', href: '#/events', text: '행사 보기' })));
       if (upcoming.length) {
@@ -221,7 +229,7 @@
           h('span', { class: 'when', text: e.now ? '~' + D.shortDate(e.end) : D.shortDate(e.date) }),
           h('span', null, e.title, h('span', { class: 'scope', text: e.scope === 'class' ? '학급' : e.scope === 'neis' ? '학사' : '학교' }))))));
       } else {
-        sec.append(CD.ui.empty('두 달 안에 잡힌 행사가 없어요'));
+        sec.append(CD.ui.empty('다음 주부터 두 달 안에 잡힌 행사가 없어요'));
       }
       right.append(sec);
     }
@@ -247,7 +255,9 @@
     }
 
     const cols = h('div', { class: 'today-cols' }, left, right);
-    root.append(h('div', { class: 'today' }, top, cols));
+    // 이번 주: 행사 달력의 한 주를 날짜 칸마다 놓는다(오늘 칸은 시간표처럼 먹으로). 크게 보기에서는 칸마다 두 줄
+    const week = store.isOn('events') && CD.agenda ? CD.agenda.weekStrip(today, document.body.classList.contains('big') ? 2 : 3) : null;
+    root.append(h('div', { class: 'today' }, top, week, cols));
   }
 
   function fillStrip(strip, s, info) {
