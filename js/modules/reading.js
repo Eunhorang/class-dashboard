@@ -96,9 +96,10 @@
         CD.refresh();
       } });
     }, 'quiet')],
-    h('div', { class: 'board-head' }, dayNav(date, 'reading'), countEl),
-    missEl,
-    board,
+    CD.ui.reach(
+      h('div', { class: 'board-head' }, dayNav(date, 'reading'), countEl),
+      missEl,
+      board),
     h('p', { class: 'help small', style: { 'margin-top': '1.2rem' }, text: monthLine })));
   }
 

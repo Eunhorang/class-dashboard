@@ -784,6 +784,30 @@ body.big .view-games .game-stage { flex: 1; display: flex; flex-direction: colum
 body.big .view-games .stage-card { flex: 1; display: flex; flex-direction: column; justify-content: center; padding-bottom: 2rem; }
 /* 안내 줄을 숨기면 쪽 머리 먹선과 무대 먹선이 겹쳐 보이므로 하나만 남긴다 */
 body.big .view-games .tool-row.teacher-only + .stage-card { border-top: 0; }
+
+/* ---------- 전자칠판에서 학생이 직접 누르는 판 ----------
+   벽에 건 전자칠판은 위쪽에 아이들 손이 닿지 않는다. 넓은 화면에서는 체크판(.reach: 아침독서·1인1역·과제·안내장·미션)과
+   게임 무대를 쪽 머리 아래 남는 높이의 가운데에 놓는다. 판이 남는 높이보다 크면 지금처럼 위에서부터 흐른다.
+   본문 틀(.main-col → .main → .view → .page)을 세로 flex로 이어 남는 높이를 넘겨준다. 크게 보기의 .main은 이미 높이가 정해져 있다. */
+@media screen and (min-width: 861px) {
+  .main-col { display: flex; flex-direction: column; }
+  .main { flex: 1 0 auto; display: flex; flex-direction: column; }
+  .main > .view { flex: 1 0 auto; display: flex; flex-direction: column; }
+  .page.has-reach, .view-games > .page { flex: 1 0 auto; display: flex; flex-direction: column; }
+  .reach { flex: 1 0 auto; display: flex; flex-direction: column; justify-content: center; }
+  .view-games .game-stage { flex: 1 0 auto; display: flex; flex-direction: column; }
+  .view-games .stage-card { flex: 1 0 auto; display: flex; flex-direction: column; justify-content: center; }
+  .view-games .stage-card.bingo-stage { display: grid; align-content: center; }
+}
+@media screen and (min-width: 1101px) {
+  /* 과제·안내장·미션: 왼쪽 목록이 길어져도 도장판이 아래로 밀리지 않게, 목록은 화면 높이 안에서 따로 넘긴다.
+     목록 위 먹선은 넘김 칸 맨 위에 붙어 있고 줄이 그 아래로 지나간다. 양옆·아래 여백 5px은 키보드 초점 테(2.5px, 2px 띄움)가
+     넘김 칸 가장자리에서 잘리지 않게 둔 자리다. 18rem은 쪽 머리·안내 줄·아래 여백, 위 안내 띠나 크게 보기의 '작게 보기' 줄 몫이다. */
+  .reach > .split > .split-main { align-self: center; }
+  .reach > .split > .split-list { max-height: calc(100vh - 18rem); max-height: calc(100dvh - 18rem); overflow-y: auto; padding: 0 5px 5px; margin: 0 -5px -5px; }
+  .reach > .split > .split-list::before { content: ""; position: sticky; top: 0; z-index: 1; display: block; height: 2px; background: var(--ink); }
+  .reach > .split > .split-list > .items { border-top: 0; }
+}
 .game-list { list-style: none; margin: 0; padding: 0; border-top: 2px solid var(--ink); display: grid; grid-template-columns: repeat(auto-fill, minmax(19rem, 1fr)); column-gap: 1.75rem; }
 .game-list a { display: grid; gap: 0.25rem; padding: 1rem 0.4rem 1.05rem; border-bottom: 1px solid var(--rule); color: var(--ink); text-decoration: none; }
 .game-list a:hover { background: var(--paper-2); }

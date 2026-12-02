@@ -1949,9 +1949,14 @@ try {
 
   /* ---------- 쪽 틀 ---------- */
   function page(title, actions, ...body) {
-    return h('section', { class: 'page' },
+    const hasReach = body.flat(Infinity).some((c) => c instanceof Element && c.classList.contains('reach'));
+    return h('section', { class: 'page' + (hasReach ? ' has-reach' : '') },
       h('header', { class: 'page-head' }, h('h1', { text: title }), actions && actions.length ? h('div', { class: 'page-actions' }, actions) : null),
       body);
+  }
+  /** 학생이 전자칠판에서 직접 누르는 판. 넓은 화면에서는 쪽 머리 아래 남는 높이의 가운데에 놓인다(위쪽은 손이 닿지 않음) */
+  function reach(...children) {
+    return h('div', { class: 'reach' }, children);
   }
   function btn(label, fn, cls, attrs) {
     return h('button', Object.assign({ type: 'button', class: 'btn' + (cls ? ' ' + cls : ''), on: { click: fn } }, attrs || {}), label);
@@ -1960,7 +1965,7 @@ try {
     return h('div', { class: 'empty' }, h('p', { class: 'empty-title', text: title }), text ? h('p', { text }) : null, action || null);
   }
 
-  CD.ui = { toast, initToast, announce, confirm, form, warnExternalChange, privacy, board, count, doneStamp, page, btn, empty, closeOnBackdrop };
+  CD.ui = { toast, initToast, announce, confirm, form, warnExternalChange, privacy, board, count, doneStamp, page, reach, btn, empty, closeOnBackdrop };
 })(window.CD = window.CD || {});
 } catch (e) { setTimeout(() => { throw e; }); }
 
@@ -4697,11 +4702,15 @@ try {
         CD.ui.toast('모두 도장을 찍었어요.', { action: '되돌리기', fn: () => { sel.done = before; store.save(); CD.refresh(); } });
       }, 'quiet sm');
       const editBtn = CD.ui.btn('고치기', () => editForm(sel), 'quiet sm');
-      const archiveBtn = canArchive ? CD.ui.btn(sel.archived ? '다시 열기' : '마감하기(보관)', () => {
+      // 전자칠판에서는 이 단추도 아이 손이 닿는 높이에 있어서 되돌리기를 붙여 둔다
+      const flipArchive = () => {
         sel.archived = !sel.archived;
         store.save();
         CD.go(cfg.id + '/' + sel.id);
-        CD.ui.toast(sel.archived ? '마감했어요. 찍어 둔 도장은 남아요.' : '다시 열었어요. 오늘 확인할 것에 다시 넣어요.');
+      };
+      const archiveBtn = canArchive ? CD.ui.btn(sel.archived ? '다시 열기' : '마감하기(보관)', () => {
+        flipArchive();
+        CD.ui.toast(sel.archived ? '마감했어요. 찍어 둔 도장은 남아요.' : '다시 열었어요. 오늘 확인할 것에 다시 넣어요.', { action: '되돌리기', fn: flipArchive });
       }, 'quiet sm teacher-only') : null;
       const head = h('div', { class: 'board-head' },
         h('h2', { text: sel.title }),
@@ -4710,9 +4719,17 @@ try {
         h('div', { class: 'row-btns' }, allBtn, editBtn, archiveBtn));
       update();
 
+      const listCol = h('div', { class: 'split-list' }, ul);
       root.append(CD.ui.page(cfg.title, [add],
         h('p', { class: 'help small', style: { 'margin-bottom': '1rem' }, text: cfg.hint }),
-        h('div', { class: 'split' }, h('div', null, ul), h('div', null, head, missEl, board))));
+        CD.ui.reach(h('div', { class: 'split' }, listCol, h('div', { class: 'split-main' }, head, missEl, board)))));
+      // 넓은 화면에서는 목록이 길면 목록 칸 안에서만 넘어간다. 고른 줄이 아래에 있으면 보이게 끌어온다.
+      requestAnimationFrame(() => {
+        const cur = ul.querySelector('[aria-current="true"]');
+        if (!cur || listCol.scrollHeight <= listCol.clientHeight + 1) return;
+        const top = cur.getBoundingClientRect().top - listCol.getBoundingClientRect().top + listCol.scrollTop;
+        if (top + cur.offsetHeight > listCol.scrollTop + listCol.clientHeight) listCol.scrollTop = top - (listCol.clientHeight - cur.offsetHeight) / 2;
+      });
     }
 
     CD.modules.register({
@@ -5008,9 +5025,10 @@ try {
         CD.refresh();
       } });
     }, 'quiet')],
-    h('div', { class: 'board-head' }, dayNav(date, 'reading'), countEl),
-    missEl,
-    board,
+    CD.ui.reach(
+      h('div', { class: 'board-head' }, dayNav(date, 'reading'), countEl),
+      missEl,
+      board),
     h('p', { class: 'help small', style: { 'margin-top': '1.2rem' }, text: monthLine })));
   }
 
@@ -5157,11 +5175,26 @@ try {
           h('span', { class: 't', text: r.name }),
           h('span', { class: 'count muted', text: '고치기' }),
           h('span', { class: 'meta', text: nameList(r.sids) }))))));
+    // 넓은 화면에서는 역할 판(.reach)이 남는 높이를 채운다. 펼치기 직전에 판 높이를 묶어 두어야
+    // 판과 이 줄이 위로 뛰지 않고 고칠 목록이 아래로 펼쳐진다. 펼친 뒤에는 목록이 보이게 내려 준다.
+    editList.querySelector('summary').addEventListener('click', () => {
+      const zone = editList.previousElementSibling;
+      if (!zone || !zone.classList.contains('reach')) return;
+      const height = zone.offsetHeight; // 늘어남을 끄기 전에 잰다
+      zone.style.minHeight = editList.open ? '' : height + 'px';
+      zone.style.flexGrow = editList.open ? '' : '0';
+    });
+    editList.addEventListener('toggle', () => {
+      if (!editList.open) return;
+      const calm = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      editList.scrollIntoView({ block: 'nearest', behavior: calm ? 'auto' : 'smooth' });
+    });
 
     root.append(CD.ui.page('1인1역', actions,
-      h('div', { class: 'board-head' }, CD.dayNav(date, 'roles'), countEl),
-      h('p', { class: 'help small', style: { 'margin-bottom': '0.8rem' }, text: '역할 칸을 누르면 그날 했다는 도장이 찍혀요. 역할 돌리기는 맡은 사람을 다음 역할로 한 칸씩 옮겨요.' }),
-      ul,
+      CD.ui.reach(
+        h('div', { class: 'board-head' }, CD.dayNav(date, 'roles'), countEl),
+        h('p', { class: 'help small', style: { 'margin-bottom': '0.8rem' }, text: '역할 칸을 누르면 그날 했다는 도장이 찍혀요. 역할 돌리기는 맡은 사람을 다음 역할로 한 칸씩 옮겨요.' }),
+        ul),
       editList));
   }
 

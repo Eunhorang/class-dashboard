@@ -121,11 +121,26 @@
           h('span', { class: 't', text: r.name }),
           h('span', { class: 'count muted', text: '고치기' }),
           h('span', { class: 'meta', text: nameList(r.sids) }))))));
+    // 넓은 화면에서는 역할 판(.reach)이 남는 높이를 채운다. 펼치기 직전에 판 높이를 묶어 두어야
+    // 판과 이 줄이 위로 뛰지 않고 고칠 목록이 아래로 펼쳐진다. 펼친 뒤에는 목록이 보이게 내려 준다.
+    editList.querySelector('summary').addEventListener('click', () => {
+      const zone = editList.previousElementSibling;
+      if (!zone || !zone.classList.contains('reach')) return;
+      const height = zone.offsetHeight; // 늘어남을 끄기 전에 잰다
+      zone.style.minHeight = editList.open ? '' : height + 'px';
+      zone.style.flexGrow = editList.open ? '' : '0';
+    });
+    editList.addEventListener('toggle', () => {
+      if (!editList.open) return;
+      const calm = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      editList.scrollIntoView({ block: 'nearest', behavior: calm ? 'auto' : 'smooth' });
+    });
 
     root.append(CD.ui.page('1인1역', actions,
-      h('div', { class: 'board-head' }, CD.dayNav(date, 'roles'), countEl),
-      h('p', { class: 'help small', style: { 'margin-bottom': '0.8rem' }, text: '역할 칸을 누르면 그날 했다는 도장이 찍혀요. 역할 돌리기는 맡은 사람을 다음 역할로 한 칸씩 옮겨요.' }),
-      ul,
+      CD.ui.reach(
+        h('div', { class: 'board-head' }, CD.dayNav(date, 'roles'), countEl),
+        h('p', { class: 'help small', style: { 'margin-bottom': '0.8rem' }, text: '역할 칸을 누르면 그날 했다는 도장이 찍혀요. 역할 돌리기는 맡은 사람을 다음 역할로 한 칸씩 옮겨요.' }),
+        ul),
       editList));
   }
 

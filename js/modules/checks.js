@@ -123,11 +123,15 @@
         CD.ui.toast('모두 도장을 찍었어요.', { action: '되돌리기', fn: () => { sel.done = before; store.save(); CD.refresh(); } });
       }, 'quiet sm');
       const editBtn = CD.ui.btn('고치기', () => editForm(sel), 'quiet sm');
-      const archiveBtn = canArchive ? CD.ui.btn(sel.archived ? '다시 열기' : '마감하기(보관)', () => {
+      // 전자칠판에서는 이 단추도 아이 손이 닿는 높이에 있어서 되돌리기를 붙여 둔다
+      const flipArchive = () => {
         sel.archived = !sel.archived;
         store.save();
         CD.go(cfg.id + '/' + sel.id);
-        CD.ui.toast(sel.archived ? '마감했어요. 찍어 둔 도장은 남아요.' : '다시 열었어요. 오늘 확인할 것에 다시 넣어요.');
+      };
+      const archiveBtn = canArchive ? CD.ui.btn(sel.archived ? '다시 열기' : '마감하기(보관)', () => {
+        flipArchive();
+        CD.ui.toast(sel.archived ? '마감했어요. 찍어 둔 도장은 남아요.' : '다시 열었어요. 오늘 확인할 것에 다시 넣어요.', { action: '되돌리기', fn: flipArchive });
       }, 'quiet sm teacher-only') : null;
       const head = h('div', { class: 'board-head' },
         h('h2', { text: sel.title }),
@@ -136,9 +140,17 @@
         h('div', { class: 'row-btns' }, allBtn, editBtn, archiveBtn));
       update();
 
+      const listCol = h('div', { class: 'split-list' }, ul);
       root.append(CD.ui.page(cfg.title, [add],
         h('p', { class: 'help small', style: { 'margin-bottom': '1rem' }, text: cfg.hint }),
-        h('div', { class: 'split' }, h('div', null, ul), h('div', null, head, missEl, board))));
+        CD.ui.reach(h('div', { class: 'split' }, listCol, h('div', { class: 'split-main' }, head, missEl, board)))));
+      // 넓은 화면에서는 목록이 길면 목록 칸 안에서만 넘어간다. 고른 줄이 아래에 있으면 보이게 끌어온다.
+      requestAnimationFrame(() => {
+        const cur = ul.querySelector('[aria-current="true"]');
+        if (!cur || listCol.scrollHeight <= listCol.clientHeight + 1) return;
+        const top = cur.getBoundingClientRect().top - listCol.getBoundingClientRect().top + listCol.scrollTop;
+        if (top + cur.offsetHeight > listCol.scrollTop + listCol.clientHeight) listCol.scrollTop = top - (listCol.clientHeight - cur.offsetHeight) / 2;
+      });
     }
 
     CD.modules.register({

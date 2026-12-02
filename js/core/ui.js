@@ -294,9 +294,14 @@
 
   /* ---------- 쪽 틀 ---------- */
   function page(title, actions, ...body) {
-    return h('section', { class: 'page' },
+    const hasReach = body.flat(Infinity).some((c) => c instanceof Element && c.classList.contains('reach'));
+    return h('section', { class: 'page' + (hasReach ? ' has-reach' : '') },
       h('header', { class: 'page-head' }, h('h1', { text: title }), actions && actions.length ? h('div', { class: 'page-actions' }, actions) : null),
       body);
+  }
+  /** 학생이 전자칠판에서 직접 누르는 판. 넓은 화면에서는 쪽 머리 아래 남는 높이의 가운데에 놓인다(위쪽은 손이 닿지 않음) */
+  function reach(...children) {
+    return h('div', { class: 'reach' }, children);
   }
   function btn(label, fn, cls, attrs) {
     return h('button', Object.assign({ type: 'button', class: 'btn' + (cls ? ' ' + cls : ''), on: { click: fn } }, attrs || {}), label);
@@ -305,5 +310,5 @@
     return h('div', { class: 'empty' }, h('p', { class: 'empty-title', text: title }), text ? h('p', { text }) : null, action || null);
   }
 
-  CD.ui = { toast, initToast, announce, confirm, form, warnExternalChange, privacy, board, count, doneStamp, page, btn, empty, closeOnBackdrop };
+  CD.ui = { toast, initToast, announce, confirm, form, warnExternalChange, privacy, board, count, doneStamp, page, reach, btn, empty, closeOnBackdrop };
 })(window.CD = window.CD || {});
