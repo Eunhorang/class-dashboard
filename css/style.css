@@ -340,6 +340,8 @@ button.task-line:hover { background: var(--paper-2); }
   font-weight: 800;
   line-height: 1;
   letter-spacing: -0.02em;
+  text-align: center;
+  white-space: pre-line; /* '다 먹음'처럼 두 줄로 찍는 도장 */
   transform: rotate(-12deg);
   box-shadow: inset 0 0 0 1.5px var(--paper), inset 0 0 0 2.5px rgba(210, 57, 44, 0.5);
   flex: none;

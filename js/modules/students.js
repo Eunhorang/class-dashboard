@@ -81,7 +81,7 @@
     const undo = [];
     const { seats } = s;
     const maps = [
-      ...Object.values(s.attendance.log), ...Object.values(s.reading.log),
+      ...Object.values(s.attendance.log), ...Object.values(s.reading.log), ...Object.values(s.lunch.log),
       ...s.grades.map((g) => g.res), ...[...s.homework, ...s.forms, ...s.missions].map((it) => it.done),
       seats.fixed, seats.front,
     ];

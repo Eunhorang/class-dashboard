@@ -37,6 +37,7 @@ const SOURCES = [
   'js/modules/checks.js',
   'js/modules/praise.js',
   'js/modules/reading.js',
+  'js/modules/lunch.js',
   'js/modules/roles.js',
   'js/modules/students.js',
   'js/modules/notes.js',

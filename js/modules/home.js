@@ -93,6 +93,14 @@
       const here = kids.filter((k) => !away.has(k.id));
       if (here.length) out.push({ title: '아침독서', when: '오늘', done: here.filter((k) => log[k.id]).length, total: here.length, miss: here.filter((k) => !log[k.id]).map((k) => k.name), word: '안 읽은 사람', href: '#/reading' });
     }
+    // 급식은 낮에 찍으니 그날 첫 도장이 찍혀야 보인다
+    if (!noClass && store.isOn('lunch')) {
+      const log = s.lunch.log[today] || {};
+      const away = CD.absentIds ? CD.absentIds(today) : new Set();
+      const here = kids.filter((k) => !away.has(k.id));
+      const done = here.filter((k) => log[k.id]).length;
+      if (done) out.push({ title: '급식 다 먹기', when: '오늘', done, total: here.length, miss: here.filter((k) => !log[k.id]).map((k) => k.name), word: '도장 없는 사람', href: '#/lunch' });
+    }
     if (!noClass && store.isOn('roles') && s.roles.list.length) {
       const log = s.roles.log[today] || {};
       const done = s.roles.list.filter((r) => log[r.id]).length;

@@ -353,7 +353,7 @@ try {
 try {
 /*
  * 학급 대시보드 — 저장
- * 자료를 이 브라우저의 localStorage에 둔다. 옛 탭이 저장할 때를 대비해 업무 사본도 남긴다.
+ * 자료를 이 브라우저의 localStorage에 둔다. 옛 탭이 저장할 때를 대비해 업무와 급식 기록 사본도 남긴다.
  * 다른 컴퓨터로 옮기거나 학교 컴퓨터가 초기화될 때를 대비해 백업 파일로 내보내고 되살린다.
  */
 (function (CD) {
@@ -361,6 +361,7 @@ try {
 
   const KEY = 'class-dashboard/v1';
   const TASK_COPY_KEY = 'class-dashboard/tasks-copy-v1';
+  const LUNCH_COPY_KEY = 'class-dashboard/lunch-copy-v1';
   const BEFORE_KEY = 'class-dashboard/before-restore';
   const PREVIOUS_DAYS = 30;
   const UNREADABLE_PREFIX = KEY + '-unreadable-';
@@ -398,6 +399,8 @@ try {
       forms: [],
       missions: [],
       reading: { log: {} },
+      // 급식 다 먹기: 날짜 → 학생 id → 도장 찍은 때
+      lunch: { log: {} },
       roles: { list: [], log: {} },
       budget: { base: 0, entries: [] },
       events: [],
@@ -459,6 +462,8 @@ try {
     s.forms = [{ id: CD.uid(), title: '현장체험학습 동의서', due: wd(1), createdAt: Date.now(), done: doneFor(18) }];
     s.missions = [{ id: CD.uid(), title: '줄넘기 100번 넘기', due: '', createdAt: Date.now(), done: doneFor(15) }];
     s.reading.log[today] = doneFor(22);
+    s.lunch.log[today] = doneFor(19);
+    s.lunch.log[pd(1)] = doneFor(ids.length);
     s.attendance.log[today] = { [ids[22]]: { s: 'absent', r: 'sick', m: '감기' }, [ids[24]]: { s: 'late', r: 'other', m: '' } };
     s.attendance.taken[today] = Date.now();
     s.notes = [
@@ -542,6 +547,12 @@ try {
     for (const [k, t] of Object.entries(obj(v))) if (k && t) o[k] = Number(t) || 1;
     return o;
   }
+  /** 아침독서·급식처럼 날짜마다 도장을 모은 기록 */
+  function dayLog(v) {
+    const log = {};
+    for (const [day, m] of Object.entries(obj(obj(v).log))) if (isoOr(day)) log[day] = doneMap(m);
+    return { log };
+  }
   function checkItems(list) {
     return arr(list).map((x) => ({ id: idOr(x && x.id), title: str(x && x.title, 80), due: isoOr(x && x.due), createdAt: Number(x && x.createdAt) || Date.now(), done: doneMap(x && x.done), archived: !!x && x.archived === true })).filter((x) => x.title);
   }
@@ -616,9 +627,8 @@ try {
     s.homework = checkItems(raw.homework);
     s.forms = checkItems(raw.forms);
     s.missions = checkItems(raw.missions);
-    const log = {};
-    for (const [day, v] of Object.entries(obj(obj(raw.reading).log))) if (isoOr(day)) log[day] = doneMap(v);
-    s.reading = { log };
+    s.reading = dayLog(raw.reading);
+    s.lunch = dayLog(raw.lunch);
     const r = obj(raw.roles);
     s.roles = {
       list: arr(r.list).map((x) => ({ id: idOr(x && x.id), name: str(x && x.name, 30), sids: arr(x && x.sids).filter((id) => typeof id === 'string') })).filter((x) => x.name),
@@ -725,7 +735,7 @@ try {
   let unsavedTasks = false;
   let canSave = true;
   let recovery = null;
-  let recoveredLegacyTasks = false;
+  let recoveredLegacy = false;
   let pendingExternal = null;
   const listeners = new Set();
 
@@ -761,36 +771,44 @@ try {
     return true;
   }
 
-  // 업무 키가 없는 브라우저 자료를 읽을 때만 업무 사본을 꺼낸다.
-  function readTaskCopy(text) {
+  // 옛 판 탭은 모르는 키(업무, 급식 기록)를 빼고 저장한다.
+  // 그 키가 없는 브라우저 자료를 읽을 때만 사본을 꺼낸다.
+  function readCopy(text, key) {
     try {
       const data = JSON.parse(text);
-      if (data?.v === 1 && Object.hasOwn(data, 'tasks')) return data;
+      if (data?.v === 1 && Object.hasOwn(data, key)) return data;
     } catch (e) { /* 읽을 수 없는 사본 */ }
     return null;
   }
-  function localTaskCopy() {
-    try { return readTaskCopy(localStorage.getItem(TASK_COPY_KEY)); } catch (e) { return null; }
+  function localCopy(copyKey, key) {
+    try { return readCopy(localStorage.getItem(copyKey), key); } catch (e) { return null; }
   }
-  function rememberTasks(s, raw) {
+  function remember(copyKey, copy, raw) {
     try {
       if (localStorage.getItem(KEY) !== raw) return;
-      localStorage.setItem(TASK_COPY_KEY, JSON.stringify({ v: 1, tasks: s.tasks, features: { tasks: s.features.tasks } }));
+      localStorage.setItem(copyKey, JSON.stringify(copy));
     } catch (e) {
-      // 사본이 꽉 찼다면 본 자료는 두고 예전 업무가 되살아나지 않게 사본만 지운다.
-      try { if (localStorage.getItem(KEY) === raw) localStorage.removeItem(TASK_COPY_KEY); } catch (err) { /* 저장 공간에 접근할 수 없음 */ }
+      // 사본이 꽉 찼다면 본 자료는 두고 예전 기록이 되살아나지 않게 사본만 지운다.
+      try { if (localStorage.getItem(KEY) === raw) localStorage.removeItem(copyKey); } catch (err) { /* 저장 공간에 접근할 수 없음 */ }
     }
   }
+  const rememberTasks = (s, raw) => remember(TASK_COPY_KEY, { v: 1, tasks: s.tasks, features: { tasks: s.features.tasks } }, raw);
+  const rememberLunch = (s, raw) => remember(LUNCH_COPY_KEY, { v: 1, lunch: s.lunch }, raw);
   function writeState(s) {
     const raw = JSON.stringify(s);
     localStorage.setItem(KEY, raw);
     rememberTasks(s, raw);
+    rememberLunch(s, raw);
   }
-  function repairLegacy(raw, next, copy) {
-    next.tasks = taskItems(copy.tasks);
-    const enabled = copy.features?.tasks;
-    if (typeof enabled === 'boolean') next.features.tasks = enabled;
-    else delete next.features.tasks;
+  /** 옛 판 탭이 뺀 업무·급식 기록을 사본에서 되살려 다시 저장한다. 그사이 다른 탭이 저장했으면 false */
+  function repairLegacy(raw, next, copies) {
+    if (copies.tasks) {
+      next.tasks = taskItems(copies.tasks.tasks);
+      const enabled = copies.tasks.features?.tasks;
+      if (typeof enabled === 'boolean') next.features.tasks = enabled;
+      else delete next.features.tasks;
+    }
+    if (copies.lunch) next.lunch = dayLog(copies.lunch.lunch);
     try {
       // 다른 탭이 그사이 저장했다면 이번 사본으로 덮지 않는다.
       if (localStorage.getItem(KEY) !== raw) return false;
@@ -809,12 +827,16 @@ try {
       let data;
       try { data = JSON.parse(raw); state = normalize(data); } catch (e) { state = null; }
       if (state) {
-        if (Object.hasOwn(data, 'tasks')) rememberTasks(state, raw);
-        else {
-          const copy = localTaskCopy();
-          recoveredLegacyTasks = !!copy && repairLegacy(raw, state, copy);
-          if (recoveredLegacyTasks && !canSave) dirty = true;
-        }
+        const hasTasks = Object.hasOwn(data, 'tasks');
+        const hasLunch = Object.hasOwn(data, 'lunch');
+        if (hasTasks) rememberTasks(state, raw);
+        if (hasLunch) rememberLunch(state, raw);
+        const copies = {
+          tasks: hasTasks ? null : localCopy(TASK_COPY_KEY, 'tasks'),
+          lunch: hasLunch ? null : localCopy(LUNCH_COPY_KEY, 'lunch'),
+        };
+        recoveredLegacy = !!(copies.tasks || copies.lunch) && repairLegacy(raw, state, copies);
+        if (recoveredLegacy && !canSave) dirty = true;
       } else {
         const copies = unreadableCopies();
         const existing = copies.find(({ key }) => unreadableText(key) === raw);
@@ -895,14 +917,20 @@ try {
       const next = normalize(data);
       if (!next) return;
       let legacy = false;
+      const copies = { tasks: null, lunch: null };
       if (Object.hasOwn(data, 'tasks')) rememberTasks(next, e.newValue);
       else {
-        let copy = readTaskCopy(e.oldValue) || localTaskCopy();
-        if (unsavedTasks || (!copy && (state.tasks.length || Object.hasOwn(state.features, 'tasks')))) copy = state;
-        if (copy) {
-          if (!repairLegacy(e.newValue, next, copy)) return;
-          legacy = true;
-        }
+        copies.tasks = readCopy(e.oldValue, 'tasks') || localCopy(TASK_COPY_KEY, 'tasks');
+        if (unsavedTasks || (!copies.tasks && (state.tasks.length || Object.hasOwn(state.features, 'tasks')))) copies.tasks = state;
+      }
+      if (Object.hasOwn(data, 'lunch')) rememberLunch(next, e.newValue);
+      else {
+        copies.lunch = readCopy(e.oldValue, 'lunch') || localCopy(LUNCH_COPY_KEY, 'lunch');
+        if (!copies.lunch && Object.keys(state.lunch.log).length) copies.lunch = state;
+      }
+      if (copies.tasks || copies.lunch) {
+        if (!repairLegacy(e.newValue, next, copies)) return;
+        legacy = true;
       }
       const change = { next, legacy, retry: legacy && !canSave };
       if (document.querySelector('dialog[open]')) {
@@ -1069,7 +1097,7 @@ try {
     get state() { return state; },
     get canSave() { return canSave; },
     get recoveredUnreadable() { return !!recovery; },
-    get recoveredLegacyTasks() { return recoveredLegacyTasks; },
+    get recoveredLegacy() { return recoveredLegacy; },
     get hasPendingExternal() { return !!pendingExternal; },
     load,
     save,
@@ -3174,7 +3202,7 @@ try {
 
   // 목차 묶음: 같은 묶음끼리 붙이고 묶음 사이에 틈을 둔다
   const GROUPS = ['day', 'check', 'manage', 'play'];
-  const DAILY_BADGES = new Set(['attendance', 'reading', 'roles']);
+  const DAILY_BADGES = new Set(['attendance', 'reading', 'lunch', 'roles']);
   const LEGACY_TAB_NOTICE = '다른 탭이 옛 판이에요. 그 탭을 새로 고쳐 주세요.';
   const mobile = matchMedia('(max-width: 860px)');
 
@@ -3310,7 +3338,7 @@ try {
     els.bigExit.hidden = !on;
     setNavOpen(false);
     // 교사에게만 보이는 내용이 있는 화면을 다시 그린다. 게임과 돌림판은 이어서 진행한다.
-    if (lock || attendance || tasks || id === 'home' || id === 'reading') render();
+    if (lock || attendance || tasks || id === 'home' || id === 'reading' || id === 'lunch') render();
     else CD.backupFile.renderBar();
     if (on && (els.rail.contains(focused) || focused.matches('.page-actions .teacher-only'))) els.bigExit.focus({ preventScroll: true });
     if (!on && focused === els.bigExit) (mobile.matches ? els.menuBtn : els.bigBtn).focus({ preventScroll: true });
@@ -3395,7 +3423,7 @@ try {
 
     window.addEventListener('hashchange', render);
     render();
-    if (store.recoveredLegacyTasks) CD.ui.toast(LEGACY_TAB_NOTICE, { teacherOnly: true });
+    if (store.recoveredLegacy) CD.ui.toast(LEGACY_TAB_NOTICE, { teacherOnly: true });
 
     // 10초마다 시계와 지금 교시를 고친다
     let day = CD.date.iso();
@@ -3513,6 +3541,14 @@ try {
       const away = CD.absentIds ? CD.absentIds(today) : new Set();
       const here = kids.filter((k) => !away.has(k.id));
       if (here.length) out.push({ title: '아침독서', when: '오늘', done: here.filter((k) => log[k.id]).length, total: here.length, miss: here.filter((k) => !log[k.id]).map((k) => k.name), word: '안 읽은 사람', href: '#/reading' });
+    }
+    // 급식은 낮에 찍으니 그날 첫 도장이 찍혀야 보인다
+    if (!noClass && store.isOn('lunch')) {
+      const log = s.lunch.log[today] || {};
+      const away = CD.absentIds ? CD.absentIds(today) : new Set();
+      const here = kids.filter((k) => !away.has(k.id));
+      const done = here.filter((k) => log[k.id]).length;
+      if (done) out.push({ title: '급식 다 먹기', when: '오늘', done, total: here.length, miss: here.filter((k) => !log[k.id]).map((k) => k.name), word: '도장 없는 사람', href: '#/lunch' });
     }
     if (!noClass && store.isOn('roles') && s.roles.list.length) {
       const log = s.roles.log[today] || {};
@@ -5050,6 +5086,127 @@ try {
 })(window.CD = window.CD || {});
 } catch (e) { setTimeout(() => { throw e; }); }
 
+/* ==== js/modules/lunch.js ==== */
+try {
+/*
+ * 급식 다 먹기 — 날짜마다 도장판 하나
+ * 급식을 다 먹은 학생이 자기 이름을 누르면 '다 먹음' 도장이 찍힌다. 지난 날짜도 넘겨 보며 고칠 수 있다.
+ * 크게 보기(교실 TV)에서는 아직 도장이 없는 사람의 이름을 늘어놓지 않고 사람 수만 보인다.
+ * 누가 많이 먹었는지는 세지 않는다. 이달 줄에는 반 모두 다 먹은 날만 센다.
+ */
+(function (CD) {
+  'use strict';
+
+  const h = CD.h;
+  const D = CD.date;
+  const store = CD.store;
+
+  /** 이번 달에 도장을 찍은 날 수와 그중 그날 나온 사람이 모두 다 먹은 날 수 */
+  function monthDays(s, date, everyone) {
+    const ym = date.slice(0, 7);
+    let days = 0;
+    let all = 0;
+    for (const [d, log] of Object.entries(s.lunch.log)) {
+      if (!d.startsWith(ym) || !Object.keys(log).length) continue;
+      days++;
+      const away = CD.absentIds ? CD.absentIds(d) : new Set();
+      const here = everyone.filter((k) => !away.has(k.id));
+      if (here.length && here.every((k) => log[k.id])) all++;
+    }
+    return { days, all };
+  }
+
+  function render(root, ctx) {
+    const s = store.state;
+    const date = /^\d{4}-\d{2}-\d{2}$/.test(ctx.params[0] || '') ? ctx.params[0] : D.iso();
+    const everyone = store.students();
+    const absent = CD.absentIds ? CD.absentIds(date) : new Set();
+    const away = everyone.filter((k) => absent.has(k.id));
+    const students = everyone.filter((k) => !absent.has(k.id));
+    const big = document.body.classList.contains('big');
+    if (!everyone.length) {
+      root.append(CD.ui.page('급식 다 먹기', [], CD.ui.empty('학생 명단이 비어 있어요', '명단을 넣어야 도장을 찍을 수 있어요.', CD.ui.btn('학생 명단 넣기', () => CD.go('students'), 'primary'))));
+      return;
+    }
+    const log = () => s.lunch.log[date] || (s.lunch.log[date] = {});
+    const countEl = h('span');
+    const missEl = h('p', { class: 'missing' });
+    const update = () => {
+      const l = s.lunch.log[date] || {};
+      const n = students.filter((k) => l[k.id]).length;
+      countEl.replaceChildren(n >= students.length ? CD.ui.doneStamp('다 함') : CD.ui.count(n, students.length));
+      const miss = students.filter((k) => !l[k.id]).map((k) => k.name);
+      const awayText = big ? '결석으로 뺀 사람 ' + away.length + '명' : '결석으로 뺀 사람: ' + away.map((k) => k.name).join(', ');
+      const awayNote = away.length ? h('span', { class: 'muted', text: (students.length ? ' · ' : '') + awayText }) : null;
+      if (!students.length) { countEl.replaceChildren(); missEl.replaceChildren(awayNote); return; }
+      // 다 먹지 못한 아이를 TV에 줄 세우지 않는다
+      const line = !miss.length ? ['모두 다 먹었어요.']
+        : big ? [h('b', { text: '아직 도장이 없는 사람 ' + miss.length + '명' })]
+          : [h('b', { text: '아직 도장이 없는 사람 ' + miss.length + '명: ' }), miss.join(', ')];
+      missEl.replaceChildren(...line, ...(awayNote ? [awayNote] : []));
+    };
+    const board = CD.ui.board({
+      students,
+      stamp: '다\n먹음',
+      doneWord: '다 먹었어요',
+      label: D.longDate(date) + ' 급식 다 먹기',
+      isDone: (k) => !!(s.lunch.log[date] || {})[k.id],
+      onToggle(k) {
+        const l = log();
+        if (l[k.id]) delete l[k.id];
+        else l[k.id] = Date.now();
+        if (!Object.keys(l).length) delete s.lunch.log[date];
+        store.save();
+        update();
+        return !!(s.lunch.log[date] || {})[k.id];
+      },
+    });
+    update();
+    const { days, all } = monthDays(s, date, everyone);
+    const month = Number(date.slice(5, 7));
+    const monthLine = !days
+      ? month + '월 기록이 아직 없어요.'
+      : month + '월에는 ' + days + '일 동안 급식 도장을 찍었' + (all ? '고 그중 ' + all + '일은 반 모두 다 먹었어요.' : '어요.');
+
+    root.append(CD.ui.page('급식 다 먹기', [CD.ui.btn('모두 찍기', () => {
+      if (!students.length) return;
+      const before = Object.assign({}, s.lunch.log[date] || {});
+      const l = log();
+      students.forEach((k) => { if (!l[k.id]) l[k.id] = Date.now(); });
+      store.save();
+      CD.refresh();
+      CD.ui.toast('모두 도장을 찍었어요.', { action: '되돌리기', fn: () => {
+        if (Object.keys(before).length) s.lunch.log[date] = before;
+        else delete s.lunch.log[date];
+        store.save();
+        CD.refresh();
+      } });
+    }, 'quiet')],
+    CD.ui.reach(
+      h('div', { class: 'board-head' }, CD.dayNav(date, 'lunch'), countEl),
+      missEl,
+      board),
+    h('p', { class: 'help small', style: { 'margin-top': '1.2rem' }, text: monthLine })));
+  }
+
+  CD.modules.register({
+    id: 'lunch',
+    title: '급식 다 먹기',
+    group: 'check',
+    order: 135,
+    badge(s) {
+      const away = CD.absentIds ? CD.absentIds() : new Set();
+      const kids = store.students().filter((k) => !away.has(k.id));
+      if (!kids.length) return '';
+      const l = s.lunch.log[D.iso()] || {};
+      const left = kids.filter((k) => !l[k.id]).length;
+      return left && left < kids.length ? left : '';
+    },
+    render,
+  });
+})(window.CD = window.CD || {});
+} catch (e) { setTimeout(() => { throw e; }); }
+
 /* ==== js/modules/roles.js ==== */
 try {
 /*
@@ -5299,7 +5456,7 @@ try {
     const undo = [];
     const { seats } = s;
     const maps = [
-      ...Object.values(s.attendance.log), ...Object.values(s.reading.log),
+      ...Object.values(s.attendance.log), ...Object.values(s.reading.log), ...Object.values(s.lunch.log),
       ...s.grades.map((g) => g.res), ...[...s.homework, ...s.forms, ...s.missions].map((it) => it.done),
       seats.fixed, seats.front,
     ];
@@ -6117,12 +6274,16 @@ try {
     itemLine('homework', '과제', '못 낸 것');
     itemLine('forms', '안내장', '안 낸 것');
     itemLine('missions', '미션 성공', '아직 도전 중');
-    if (store.isOn('reading')) {
-      // 결석한 날은 빼고 센다
-      const absent = (d) => ((s.attendance.log[d] || {})[k.id] || {}).s === 'absent';
-      const days = Object.keys(s.reading.log).filter((d) => inRange(d, r) && Object.keys(s.reading.log[d]).length && !absent(d));
-      if (days.length) lines.push(h('li', null, h('b', { text: '아침독서 ' + days.filter((d) => s.reading.log[d][k.id]).length + '/' + days.length + '일' }), h('span', { class: 'muted', text: ' · 결석한 날은 빼고 셌어요' })));
-    }
+    // 아침독서와 급식은 결석한 날을 빼고 센다
+    const absent = (d) => ((s.attendance.log[d] || {})[k.id] || {}).s === 'absent';
+    const dayLine = (key, label) => {
+      if (!store.isOn(key)) return;
+      const log = s[key].log;
+      const days = Object.keys(log).filter((d) => inRange(d, r) && Object.keys(log[d]).length && !absent(d));
+      if (days.length) lines.push(h('li', null, h('b', { text: label + ' ' + days.filter((d) => log[d][k.id]).length + '/' + days.length + '일' }), h('span', { class: 'muted', text: ' · 결석한 날은 빼고 셌어요' })));
+    };
+    dayLine('reading', '아침독서');
+    dayLine('lunch', '급식 다 먹기');
     if (store.isOn('roles')) {
       const mine = s.roles.list.filter((ro) => ro.sids.includes(k.id));
       if (mine.length) {
@@ -9959,6 +10120,7 @@ try {
     homework: '과제를 낸 학생에게 도장',
     forms: '안내장·신청서 회수 확인',
     reading: '날마다 아침독서 확인',
+    lunch: '날마다 급식을 다 먹었는지 확인',
     roles: '역할을 맡은 학생과 날마다 확인',
     missions: '반 전체 미션 성공 확인',
     students: '모든 체크가 함께 쓰는 명단',

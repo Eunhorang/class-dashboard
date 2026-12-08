@@ -1,6 +1,6 @@
 /*
  * 학급 대시보드 — 저장
- * 자료를 이 브라우저의 localStorage에 둔다. 옛 탭이 저장할 때를 대비해 업무 사본도 남긴다.
+ * 자료를 이 브라우저의 localStorage에 둔다. 옛 탭이 저장할 때를 대비해 업무와 급식 기록 사본도 남긴다.
  * 다른 컴퓨터로 옮기거나 학교 컴퓨터가 초기화될 때를 대비해 백업 파일로 내보내고 되살린다.
  */
 (function (CD) {
@@ -8,6 +8,7 @@
 
   const KEY = 'class-dashboard/v1';
   const TASK_COPY_KEY = 'class-dashboard/tasks-copy-v1';
+  const LUNCH_COPY_KEY = 'class-dashboard/lunch-copy-v1';
   const BEFORE_KEY = 'class-dashboard/before-restore';
   const PREVIOUS_DAYS = 30;
   const UNREADABLE_PREFIX = KEY + '-unreadable-';
@@ -45,6 +46,8 @@
       forms: [],
       missions: [],
       reading: { log: {} },
+      // 급식 다 먹기: 날짜 → 학생 id → 도장 찍은 때
+      lunch: { log: {} },
       roles: { list: [], log: {} },
       budget: { base: 0, entries: [] },
       events: [],
@@ -106,6 +109,8 @@
     s.forms = [{ id: CD.uid(), title: '현장체험학습 동의서', due: wd(1), createdAt: Date.now(), done: doneFor(18) }];
     s.missions = [{ id: CD.uid(), title: '줄넘기 100번 넘기', due: '', createdAt: Date.now(), done: doneFor(15) }];
     s.reading.log[today] = doneFor(22);
+    s.lunch.log[today] = doneFor(19);
+    s.lunch.log[pd(1)] = doneFor(ids.length);
     s.attendance.log[today] = { [ids[22]]: { s: 'absent', r: 'sick', m: '감기' }, [ids[24]]: { s: 'late', r: 'other', m: '' } };
     s.attendance.taken[today] = Date.now();
     s.notes = [
@@ -189,6 +194,12 @@
     for (const [k, t] of Object.entries(obj(v))) if (k && t) o[k] = Number(t) || 1;
     return o;
   }
+  /** 아침독서·급식처럼 날짜마다 도장을 모은 기록 */
+  function dayLog(v) {
+    const log = {};
+    for (const [day, m] of Object.entries(obj(obj(v).log))) if (isoOr(day)) log[day] = doneMap(m);
+    return { log };
+  }
   function checkItems(list) {
     return arr(list).map((x) => ({ id: idOr(x && x.id), title: str(x && x.title, 80), due: isoOr(x && x.due), createdAt: Number(x && x.createdAt) || Date.now(), done: doneMap(x && x.done), archived: !!x && x.archived === true })).filter((x) => x.title);
   }
@@ -263,9 +274,8 @@
     s.homework = checkItems(raw.homework);
     s.forms = checkItems(raw.forms);
     s.missions = checkItems(raw.missions);
-    const log = {};
-    for (const [day, v] of Object.entries(obj(obj(raw.reading).log))) if (isoOr(day)) log[day] = doneMap(v);
-    s.reading = { log };
+    s.reading = dayLog(raw.reading);
+    s.lunch = dayLog(raw.lunch);
     const r = obj(raw.roles);
     s.roles = {
       list: arr(r.list).map((x) => ({ id: idOr(x && x.id), name: str(x && x.name, 30), sids: arr(x && x.sids).filter((id) => typeof id === 'string') })).filter((x) => x.name),
@@ -372,7 +382,7 @@
   let unsavedTasks = false;
   let canSave = true;
   let recovery = null;
-  let recoveredLegacyTasks = false;
+  let recoveredLegacy = false;
   let pendingExternal = null;
   const listeners = new Set();
 
@@ -408,36 +418,44 @@
     return true;
   }
 
-  // 업무 키가 없는 브라우저 자료를 읽을 때만 업무 사본을 꺼낸다.
-  function readTaskCopy(text) {
+  // 옛 판 탭은 모르는 키(업무, 급식 기록)를 빼고 저장한다.
+  // 그 키가 없는 브라우저 자료를 읽을 때만 사본을 꺼낸다.
+  function readCopy(text, key) {
     try {
       const data = JSON.parse(text);
-      if (data?.v === 1 && Object.hasOwn(data, 'tasks')) return data;
+      if (data?.v === 1 && Object.hasOwn(data, key)) return data;
     } catch (e) { /* 읽을 수 없는 사본 */ }
     return null;
   }
-  function localTaskCopy() {
-    try { return readTaskCopy(localStorage.getItem(TASK_COPY_KEY)); } catch (e) { return null; }
+  function localCopy(copyKey, key) {
+    try { return readCopy(localStorage.getItem(copyKey), key); } catch (e) { return null; }
   }
-  function rememberTasks(s, raw) {
+  function remember(copyKey, copy, raw) {
     try {
       if (localStorage.getItem(KEY) !== raw) return;
-      localStorage.setItem(TASK_COPY_KEY, JSON.stringify({ v: 1, tasks: s.tasks, features: { tasks: s.features.tasks } }));
+      localStorage.setItem(copyKey, JSON.stringify(copy));
     } catch (e) {
-      // 사본이 꽉 찼다면 본 자료는 두고 예전 업무가 되살아나지 않게 사본만 지운다.
-      try { if (localStorage.getItem(KEY) === raw) localStorage.removeItem(TASK_COPY_KEY); } catch (err) { /* 저장 공간에 접근할 수 없음 */ }
+      // 사본이 꽉 찼다면 본 자료는 두고 예전 기록이 되살아나지 않게 사본만 지운다.
+      try { if (localStorage.getItem(KEY) === raw) localStorage.removeItem(copyKey); } catch (err) { /* 저장 공간에 접근할 수 없음 */ }
     }
   }
+  const rememberTasks = (s, raw) => remember(TASK_COPY_KEY, { v: 1, tasks: s.tasks, features: { tasks: s.features.tasks } }, raw);
+  const rememberLunch = (s, raw) => remember(LUNCH_COPY_KEY, { v: 1, lunch: s.lunch }, raw);
   function writeState(s) {
     const raw = JSON.stringify(s);
     localStorage.setItem(KEY, raw);
     rememberTasks(s, raw);
+    rememberLunch(s, raw);
   }
-  function repairLegacy(raw, next, copy) {
-    next.tasks = taskItems(copy.tasks);
-    const enabled = copy.features?.tasks;
-    if (typeof enabled === 'boolean') next.features.tasks = enabled;
-    else delete next.features.tasks;
+  /** 옛 판 탭이 뺀 업무·급식 기록을 사본에서 되살려 다시 저장한다. 그사이 다른 탭이 저장했으면 false */
+  function repairLegacy(raw, next, copies) {
+    if (copies.tasks) {
+      next.tasks = taskItems(copies.tasks.tasks);
+      const enabled = copies.tasks.features?.tasks;
+      if (typeof enabled === 'boolean') next.features.tasks = enabled;
+      else delete next.features.tasks;
+    }
+    if (copies.lunch) next.lunch = dayLog(copies.lunch.lunch);
     try {
       // 다른 탭이 그사이 저장했다면 이번 사본으로 덮지 않는다.
       if (localStorage.getItem(KEY) !== raw) return false;
@@ -456,12 +474,16 @@
       let data;
       try { data = JSON.parse(raw); state = normalize(data); } catch (e) { state = null; }
       if (state) {
-        if (Object.hasOwn(data, 'tasks')) rememberTasks(state, raw);
-        else {
-          const copy = localTaskCopy();
-          recoveredLegacyTasks = !!copy && repairLegacy(raw, state, copy);
-          if (recoveredLegacyTasks && !canSave) dirty = true;
-        }
+        const hasTasks = Object.hasOwn(data, 'tasks');
+        const hasLunch = Object.hasOwn(data, 'lunch');
+        if (hasTasks) rememberTasks(state, raw);
+        if (hasLunch) rememberLunch(state, raw);
+        const copies = {
+          tasks: hasTasks ? null : localCopy(TASK_COPY_KEY, 'tasks'),
+          lunch: hasLunch ? null : localCopy(LUNCH_COPY_KEY, 'lunch'),
+        };
+        recoveredLegacy = !!(copies.tasks || copies.lunch) && repairLegacy(raw, state, copies);
+        if (recoveredLegacy && !canSave) dirty = true;
       } else {
         const copies = unreadableCopies();
         const existing = copies.find(({ key }) => unreadableText(key) === raw);
@@ -542,14 +564,20 @@
       const next = normalize(data);
       if (!next) return;
       let legacy = false;
+      const copies = { tasks: null, lunch: null };
       if (Object.hasOwn(data, 'tasks')) rememberTasks(next, e.newValue);
       else {
-        let copy = readTaskCopy(e.oldValue) || localTaskCopy();
-        if (unsavedTasks || (!copy && (state.tasks.length || Object.hasOwn(state.features, 'tasks')))) copy = state;
-        if (copy) {
-          if (!repairLegacy(e.newValue, next, copy)) return;
-          legacy = true;
-        }
+        copies.tasks = readCopy(e.oldValue, 'tasks') || localCopy(TASK_COPY_KEY, 'tasks');
+        if (unsavedTasks || (!copies.tasks && (state.tasks.length || Object.hasOwn(state.features, 'tasks')))) copies.tasks = state;
+      }
+      if (Object.hasOwn(data, 'lunch')) rememberLunch(next, e.newValue);
+      else {
+        copies.lunch = readCopy(e.oldValue, 'lunch') || localCopy(LUNCH_COPY_KEY, 'lunch');
+        if (!copies.lunch && Object.keys(state.lunch.log).length) copies.lunch = state;
+      }
+      if (copies.tasks || copies.lunch) {
+        if (!repairLegacy(e.newValue, next, copies)) return;
+        legacy = true;
       }
       const change = { next, legacy, retry: legacy && !canSave };
       if (document.querySelector('dialog[open]')) {
@@ -716,7 +744,7 @@
     get state() { return state; },
     get canSave() { return canSave; },
     get recoveredUnreadable() { return !!recovery; },
-    get recoveredLegacyTasks() { return recoveredLegacyTasks; },
+    get recoveredLegacy() { return recoveredLegacy; },
     get hasPendingExternal() { return !!pendingExternal; },
     load,
     save,

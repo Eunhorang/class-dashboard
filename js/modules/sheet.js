@@ -124,12 +124,16 @@
     itemLine('homework', '과제', '못 낸 것');
     itemLine('forms', '안내장', '안 낸 것');
     itemLine('missions', '미션 성공', '아직 도전 중');
-    if (store.isOn('reading')) {
-      // 결석한 날은 빼고 센다
-      const absent = (d) => ((s.attendance.log[d] || {})[k.id] || {}).s === 'absent';
-      const days = Object.keys(s.reading.log).filter((d) => inRange(d, r) && Object.keys(s.reading.log[d]).length && !absent(d));
-      if (days.length) lines.push(h('li', null, h('b', { text: '아침독서 ' + days.filter((d) => s.reading.log[d][k.id]).length + '/' + days.length + '일' }), h('span', { class: 'muted', text: ' · 결석한 날은 빼고 셌어요' })));
-    }
+    // 아침독서와 급식은 결석한 날을 빼고 센다
+    const absent = (d) => ((s.attendance.log[d] || {})[k.id] || {}).s === 'absent';
+    const dayLine = (key, label) => {
+      if (!store.isOn(key)) return;
+      const log = s[key].log;
+      const days = Object.keys(log).filter((d) => inRange(d, r) && Object.keys(log[d]).length && !absent(d));
+      if (days.length) lines.push(h('li', null, h('b', { text: label + ' ' + days.filter((d) => log[d][k.id]).length + '/' + days.length + '일' }), h('span', { class: 'muted', text: ' · 결석한 날은 빼고 셌어요' })));
+    };
+    dayLine('reading', '아침독서');
+    dayLine('lunch', '급식 다 먹기');
     if (store.isOn('roles')) {
       const mine = s.roles.list.filter((ro) => ro.sids.includes(k.id));
       if (mine.length) {

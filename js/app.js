@@ -20,7 +20,7 @@
 
   // 목차 묶음: 같은 묶음끼리 붙이고 묶음 사이에 틈을 둔다
   const GROUPS = ['day', 'check', 'manage', 'play'];
-  const DAILY_BADGES = new Set(['attendance', 'reading', 'roles']);
+  const DAILY_BADGES = new Set(['attendance', 'reading', 'lunch', 'roles']);
   const LEGACY_TAB_NOTICE = '다른 탭이 옛 판이에요. 그 탭을 새로 고쳐 주세요.';
   const mobile = matchMedia('(max-width: 860px)');
 
@@ -156,7 +156,7 @@
     els.bigExit.hidden = !on;
     setNavOpen(false);
     // 교사에게만 보이는 내용이 있는 화면을 다시 그린다. 게임과 돌림판은 이어서 진행한다.
-    if (lock || attendance || tasks || id === 'home' || id === 'reading') render();
+    if (lock || attendance || tasks || id === 'home' || id === 'reading' || id === 'lunch') render();
     else CD.backupFile.renderBar();
     if (on && (els.rail.contains(focused) || focused.matches('.page-actions .teacher-only'))) els.bigExit.focus({ preventScroll: true });
     if (!on && focused === els.bigExit) (mobile.matches ? els.menuBtn : els.bigBtn).focus({ preventScroll: true });
@@ -241,7 +241,7 @@
 
     window.addEventListener('hashchange', render);
     render();
-    if (store.recoveredLegacyTasks) CD.ui.toast(LEGACY_TAB_NOTICE, { teacherOnly: true });
+    if (store.recoveredLegacy) CD.ui.toast(LEGACY_TAB_NOTICE, { teacherOnly: true });
 
     // 10초마다 시계와 지금 교시를 고친다
     let day = CD.date.iso();
